@@ -3,7 +3,8 @@ import streamlit as st
 
 import charts
 from ride.climbs import course, find_climbs
-from ride.gears import CASSETTES, assign_gears, gear_usage, parse_teeth
+from ride.assessment import FAIR, GOOD, POOR, assess, highlights
+from ride.gears import CASSETTES, LOW_CADENCE, assign_gears, diagnose, gear_usage, parse_teeth
 from ride.intensity import (
     HEART_RATE_ZONES,
     POWER_ZONES,
@@ -12,7 +13,8 @@ from ride.intensity import (
     per_second,
     zones,
 )
-from ride.pacing import decoupling, halves
+from ride.pacing import climb_pacing, decoupling, ftp_too_low, halves
+from ride.pedaling import balance, style
 from ride.parser import FitFileError, Ride, parse_fit
 from ride.summary import laps, stops, summarize, value_range
 from ride.track import build_track
@@ -233,9 +235,8 @@ def show_zones(track: pd.DataFrame, ftp: int | None, max_heart_rate: int | None)
             )
 
 
-def show_pacing(track: pd.DataFrame) -> None:
+def show_pacing(parts: list[dict] | None, drift: float | None) -> None:
     st.subheader("전반과 후반")
-    parts = halves(track)
     if parts is None:
         st.info("이동 시간이 20분보다 짧아 전반과 후반을 비교하지 않습니다.")
         return
@@ -263,7 +264,6 @@ def show_pacing(track: pd.DataFrame) -> None:
     split = "" if before["distance"] is None else f" 나뉜 지점은 {before['end'] / 1000:.1f}km입니다."
     st.caption(f"정차를 뺀 이동 시간을 반으로 나눴습니다.{split}")
 
-    drift = decoupling(parts)
     if drift is None:
         st.info("파워와 심박 기록이 모두 있어야 디커플링을 계산합니다.")
         return
@@ -277,18 +277,51 @@ def show_pacing(track: pd.DataFrame) -> None:
     st.caption("코스, 바람, 기온의 영향도 받으므로 비슷한 코스끼리 비교할 때 가장 정확합니다.")
 
 
-def ask_gears() -> tuple[list[int], list[int], float]:
-    ring_box, cog_box, wheel_box = st.columns(3)
+def ask_gears() -> dict | None:
+    """기어 입력값. 톱니 수를 잘못 적었으면 None."""
+    ring_box, cog_box, new_box, wheel_box = st.columns(4)
     rings = parse_teeth(ring_box.text_input("체인링", "50-34"))
     choice = cog_box.selectbox(
         "스프라켓", list(CASSETTES), index=list(CASSETTES).index("11-30 (11단)"),
         accept_new_options=True, help="목록에 없으면 톱니 수를 모두 적어주세요. 예: 11-12-13-14-16-18-20-22-25-28-32",
     )
     cogs = CASSETTES.get(choice) or parse_teeth(choice or "")
+    new_cog = new_box.number_input(
+        "바꿔 볼 가장 큰 스프라켓 (T)", min_value=20, max_value=60, value=34,
+        help="지금 것보다 크면, 바꿨을 때 오르막 케이던스가 얼마나 오르는지 계산합니다.",
+    )
     wheel = wheel_box.number_input(
         "바퀴 둘레 (mm)", min_value=1000, max_value=3000, value=2105, step=5, help="700×25c는 약 2105mm입니다."
     )
-    return rings, cogs, wheel / 1000
+    if not rings or len(cogs) < 5:
+        st.warning("체인링과 스프라켓의 톱니 수를 확인해 주세요. 스프라켓은 11-12-13처럼 모두 적어야 합니다.")
+        return None
+    return {
+        "rings": rings, "cogs": cogs, "circumference": wheel / 1000,
+        "new_cog": new_cog if new_cog > max(cogs) else None,
+    }
+
+
+LEVEL_ICONS = {GOOD: "🟢", FAIR: "🟡", POOR: "🔴"}
+
+
+def show_assessment(verdicts: list, ftp_low: bool) -> None:
+    st.subheader("총평")
+    if ftp_low:
+        st.warning(
+            "1시간 넘게 입력한 FTP보다 높은 강도로 탔거나 20분 최대 파워가 FTP를 넘었습니다. "
+            "FTP가 실제보다 낮아 보여, FTP가 필요한 평가는 뺐습니다. 위에서 FTP를 고치면 다시 평가합니다."
+        )
+    for column, verdict in zip(st.columns(len(verdicts)), verdicts):
+        with column.container(border=True):
+            st.markdown(f"**{verdict.area}**  \n{LEVEL_ICONS.get(verdict.level, '⚪')} {verdict.level}")
+            st.caption(verdict.reason)
+    good, fixes = highlights(verdicts)
+    if good:
+        st.markdown(f"**잘한 점**\n- {good.area}: {good.reason}")
+    if fixes:
+        st.markdown("**다음에 바꿔볼 점**\n" + "\n".join(f"- {v.area}: {v.advice}" for v in fixes))
+    st.caption("AI 없이 정해진 수치 기준으로 평가합니다. 기록이 없거나 추정이 약한 항목은 판단하지 않습니다.")
 
 
 def show_climbs(track: pd.DataFrame, climbs: list[dict], weight: float | None) -> None:
@@ -327,40 +360,55 @@ def show_climbs(track: pd.DataFrame, climbs: list[dict], weight: float | None) -
     )
 
 
-def show_gears(track: pd.DataFrame, climbs: list[dict]) -> None:
-    st.subheader("업힐 기어")
+def show_gears(track: pd.DataFrame, climbs: list[dict], bike: dict | None, gear: dict | None) -> None:
+    st.subheader("기어 진단")
     if not climbs:
-        st.info("업힐이 없어 기어를 분석하지 않습니다.")
+        st.info("업힐이 없어 기어를 진단하지 않습니다.")
         return
-    if not has(track, "cadence") or not has(track, "speed"):
+    if bike is None:
+        st.info("위에서 체인링과 스프라켓을 입력하면 진단합니다.")
+        return
+    if gear is None:
         st.info("케이던스와 속도 기록이 모두 있어야 기어를 추정할 수 있습니다.")
         return
-    rings, cogs, wheel = ask_gears()
-    if not rings or len(cogs) < 5:
-        st.warning("체인링과 스프라켓의 톱니 수를 확인해 주세요. 스프라켓은 11-12-13처럼 모두 적어야 합니다.")
-        return
-    gears = assign_gears(track, rings, cogs, wheel)
-    lowest = (min(rings), max(cogs))
+    lowest, new_cog = gear["lowest"], bike["new_cog"]
+    if gear["input_wrong"]:
+        st.warning("입력한 기어로는 나올 수 없는 가벼운 기어비가 많습니다. 입력값을 확인하기 전에는 아래 진단을 믿기 어렵습니다.")
+    elif not gear["lowest_used"]:
+        st.info(f"{lowest[0]}×{lowest[1]}을 쓴 기록이 없습니다. 실제로 달린 스프라켓이 맞는지 확인해 주세요.")
 
-    def share_of_lowest(usage: list[dict]) -> float:
-        return sum(row["share"] for row in usage if row["gear"] == lowest)
-
+    gears = assign_gears(track, bike["rings"], bike["cogs"], bike["circumference"])
+    meanings = {"유지": "케이던스 유지", "부족": "기어 부족", "남음": "가벼운 기어 남음"}
     rows, uphill = [], pd.Series(False, index=track.index)
-    for number, climb in enumerate(climbs, 1):
+    for number, (climb, found) in enumerate(zip(climbs, gear["climbs"]), 1):
         part = slice(climb["first"], climb["last"] + 1)
         uphill.iloc[part] = True
+        if found is None:
+            continue
         usage = gear_usage(track.iloc[part], gears.iloc[part])
         main = max(usage, key=lambda row: row["share"], default=None)
-        rows.append(
-            {
-                "": number,
-                "평균 경사 (%)": text(climb["grade"], "", 1),
-                "케이던스": text(climb["avg_cadence"]),
-                "많이 쓴 기어": "–" if main is None else f"{main['gear'][0]}×{main['gear'][1]}",
-                f"최저단 {lowest[0]}×{lowest[1]} 비율": f"{share_of_lowest(usage):.0%}" if usage else "–",
-            }
-        )
+        row = {
+            "": number,
+            "평균 경사 (%)": text(climb["grade"], "", 1),
+            "진단": "입력 확인" if gear["input_wrong"] else meanings[found["verdict"]],
+            "많이 쓴 기어": "–" if main is None else f"{main['gear'][0]}×{main['gear'][1]}",
+            f"{LOW_CADENCE}rpm 미만": f"{found['low_share']:.0%}",
+            "그때 케이던스": text(found["low_cadence"]),
+            "추천 기어": "–", "추천 기어로": "–",
+        }
+        if found["verdict"] == "남음" and not gear["input_wrong"]:
+            row["추천 기어"] = f"{found['advised'][0]}×{found['advised'][1]}"
+            row["추천 기어로"] = f"{found['cadence_advised']:.0f}rpm"
+        if new_cog:
+            short = found["verdict"] == "부족" and not gear["input_wrong"]
+            row[f"{new_cog}T로 바꾸면"] = f"{found['cadence_new']:.0f}rpm" if short else "–"
+        rows.append(row)
     st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", height="content")
+    st.caption(
+        f"오르막에서 페달을 돌린 시간 중 {LOW_CADENCE}rpm 미만이 20%를 넘으면 진단합니다. 그 시간의 절반 이상을 이미 "
+        "가장 가벼운 기어로 탔으면 기어 부족, 아니면 가벼운 기어가 남은 것입니다. "
+        "추천 기어는 같은 속도에서 75rpm에 가장 가까워지는 기어입니다(작은 체인링 기준). 오른쪽 열은 그 기어로 바꿨을 때의 케이던스입니다."
+    )
 
     usage = gear_usage(track[uphill], gears[uphill])
     if usage:
@@ -370,8 +418,79 @@ def show_gears(track: pd.DataFrame, climbs: list[dict]) -> None:
         ]
         st.altair_chart(charts.zone_chart(bars, charts.GREEN), width="stretch")
     st.caption(
-        "속도와 케이던스로 추정한 값입니다. 50×19와 34×13처럼 기어비가 비슷한 조합은 서로 섞일 수 있습니다. "
-        "업힐 전체에서 1% 미만으로 쓴 기어는 뺐습니다."
+        "업힐에서 쓴 기어를 속도와 케이던스로 추정한 값입니다. 50×19와 34×13처럼 기어비가 비슷한 조합은 서로 섞일 수 있습니다. "
+        "1% 미만으로 쓴 기어는 뺐습니다."
+    )
+
+
+def show_pedaling(found: dict | None, sides: dict | None) -> None:
+    st.subheader("페달링 스타일")
+    if found is None:
+        st.info("파워와 케이던스 기록이 모두 10분 이상 있어야 페달링을 분석합니다.")
+        return
+    tiles = [
+        ("평균 토크 (Nm)", text(found["torque"])),
+        ("무겁게 밟은 시간", f"{found['heavy']:.0%}"),
+        ("가볍게 돌린 시간", f"{found['light']:.0%}"),
+        ("페달을 멈춘 시간", f"{found['coasting']:.0%}"),
+    ]
+    if sides:
+        tiles.append(("좌우 균형 (%)", f"{100 - sides['right']:.0f} : {sides['right']:.0f}"))
+    with st.container(horizontal=True):
+        for label, value in tiles:
+            st.metric(label, value, border=True, width=175)
+    st.altair_chart(
+        charts.zone_chart(
+            [
+                {**band, "name": f"{band['low']}–{band['high'] - 1}rpm" if band["high"] < 1000 else f"{band['low']}rpm 이상",
+                 "range": "" if band["torque"] is None else f"({band['torque']:.0f}Nm)"}
+                for band in found["bands"][::-1]
+            ],
+            charts.GREEN,
+        ),
+        width="stretch",
+    )
+    st.caption(
+        "괄호 안은 그 케이던스에서의 평균 토크입니다. 무겁게 밟은 시간은 70rpm 미만이면서 "
+        "FTP의 75%를 70rpm으로 낼 때보다 토크가 큰 시간이고, 가볍게 돌린 시간은 85rpm 이상입니다. "
+        "FTP를 믿기 어려우면 평균 파워를 기준으로 합니다."
+    )
+    change = found["change"]
+    if change is None:
+        st.write("전반과 후반에 비슷한 경사를 탄 시간이 부족해 후반 변화를 비교하지 않았습니다.")
+    else:
+        st.write(
+            f"비슷한 경사끼리 비교하면 후반에 케이던스는 {change['cadence']:+.0f}rpm, "
+            f"토크는 {change['torque']:+.0f}Nm, 파워는 {change['power']:+.0f}W 달라졌습니다."
+        )
+    if sides:
+        st.write(f"오른발 비중은 전반 {sides['first']:.1f}%, 후반 {sides['second']:.1f}%입니다.")
+
+
+def show_climb_pacing(pacing: dict | None, ftp: float | None) -> None:
+    st.subheader("오르막 페이싱")
+    if pacing is None:
+        st.info("파워가 기록된 업힐이 있어야 오르막 페이싱을 분석합니다.")
+        return
+    rows = [
+        {
+            "": c["number"],
+            "시점": "후반" if c["late"] else "전반",
+            "시간": charts.clock(c["seconds"]),
+            "파워 (W)": text(c["power"]),
+            "FTP 대비": "–" if c["intensity"] is None else f"{c['intensity']:.0%}",
+            "권장 상한": "–" if ftp is None else f"{c['limit']:.0%}",
+            "강도": "–" if c["intensity"] is None else "넘음" if c["over"] else "안쪽",
+            "오르막 안 변화": "–" if c["fade"] is None else f"{c['fade']:+.0f}%",
+        }
+        for c in pacing["climbs"]
+    ]
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", height="content")
+    if pacing["drop"] is not None:
+        st.write(f"오르막 평균 파워는 전반 {pacing['early']:.0f}W, 후반 {pacing['late']:.0f}W입니다.")
+    st.caption(
+        "권장 상한은 이 앱이 정한 기준으로, 5분 미만은 FTP의 110%, 20분 미만은 100%, 그보다 길면 95%입니다. "
+        "오르막 안 변화는 한 오르막의 앞 절반과 뒤 절반의 파워 차이입니다."
     )
 
 
@@ -446,7 +565,19 @@ with body:
     with zone_tab:
         show_zones(track, ftp, max_heart_rate)
     with analysis_tab:
-        show_pacing(track)
+        bike = ask_gears()
+        ftp_low = bool(ftp) and ftp_too_low(track, ftp)
+        trusted_ftp = None if ftp_low else ftp
+        parts = halves(track)
+        drift = decoupling(parts) if parts else None
+        gear = diagnose(track, climbs, **bike) if bike else None
+        pedaling, sides = style(track, trusted_ftp), balance(track)
+        pacing = climb_pacing(track, climbs, trusted_ftp)
+        new_cog = bike["new_cog"] if bike else None
+        show_assessment(assess(gear, pedaling, sides, pacing, parts, drift, ftp_low, new_cog), ftp_low)
         show_climbs(track, climbs, weight)
-        show_gears(track, climbs)
+        show_gears(track, climbs, bike, gear)
+        show_pedaling(pedaling, sides)
+        show_climb_pacing(pacing, trusted_ftp)
+        show_pacing(parts, drift)
         show_course(track, climbs, long_stops)

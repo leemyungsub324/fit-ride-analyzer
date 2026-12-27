@@ -89,20 +89,32 @@ def hilly(sensors=("power", "heart_rate", "cadence")):
 def test_analysis_tab():
     app = run_with(build_fit(hilly(), weight=70))
     tab = app.tabs[3]
-    pacing, climbs, gears, course = (table.value for table in tab.dataframe)
+    climbs, gears, climb_pacing, pacing, course = (table.value for table in tab.dataframe)
+    assert [m.value.split("**")[1] for m in tab.markdown[:4]] == ["기어", "페달링", "페이싱", "지구력"]
+    assert climb_pacing["시점"].tolist() == ["전반"] * 3 + ["후반"] * 3
     assert pacing[""].tolist()[0] == "평균 파워 (W)"
     assert len(climbs) == 6 and (climbs["W/kg"] != "–").all()
     assert len(gears) == 6
     assert course["구간"].tolist()[:2] == ["오르막 1", "내리막"]
-    assert not tab.info
+    assert [m.value[:5] for m in tab.info] == ["34×30"]  # 가장 가벼운 기어를 쓴 적이 없다
 
     # 직접 적은 톱니 수는 AppTest가 지원하지 않아 브라우저에서 확인한다
     tab.selectbox[0].set_value("11-34 (11단)").run()
     assert not app.exception
-    assert "최저단 34×34 비율" in app.tabs[3].dataframe[2].value.columns
+    # 이미 34T이므로 바꿔 볼 스프라켓 열이 없어진다
+    assert "34T로 바꾸면" not in app.tabs[3].dataframe[1].value.columns
     app.tabs[3].text_input[0].set_value("?").run()
     assert not app.exception
     assert len(app.tabs[3].warning) == 1
+
+
+def test_low_ftp_withholds_the_strength_verdict():
+    app = run_with(build_fit(hilly(), ftp=100))
+    assert any("FTP가 실제보다 낮아" in w.value for w in app.tabs[3].warning)
+    assert (app.tabs[3].dataframe[2].value["FTP 대비"] == "–").all()
+    app.number_input[0].set_value(300).run()
+    assert not app.tabs[3].warning
+    assert (app.tabs[3].dataframe[2].value["FTP 대비"] != "–").all()
 
 
 @pytest.mark.parametrize(
@@ -112,12 +124,13 @@ def test_analysis_tab_with_missing_sensors(sensors):
     app = run_with(build_fit(hilly(sensors)))
     notices = [m.value for m in app.tabs[3].info]
     assert any("디커플링" in n for n in notices) == ({"power", "heart_rate"} - set(sensors) != set())
-    assert any("기어" in n for n in notices) == ("cadence" not in sensors)
+    assert any("기어를 추정" in n for n in notices) == ("cadence" not in sensors)
+    assert any("페달링" in n for n in notices) == ({"power", "cadence"} - set(sensors) != set())
 
 
 def test_device_settings_fill_the_inputs():
     app = run_with(build_fit(ride_rows(60), ftp=130, weight=67))
-    assert [box.value for box in app.number_input] == [130, 67.0, 145]
+    assert [box.value for box in app.number_input[:3]] == [130, 67.0, 145]
 
 
 @pytest.mark.parametrize("metric", ["속도", "파워", "심박", "고도"])

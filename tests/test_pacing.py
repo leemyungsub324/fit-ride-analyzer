@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from ride.pacing import decoupling, halves
+from ride.pacing import climb_pacing, decoupling, ftp_too_low, halves
 from tests.test_summary import track
 
 T = np.arange(3601)
@@ -43,3 +43,39 @@ def test_missing_sensors_and_short_rides():
     assert decoupling(halves(ride(np.nan, 150))) is None
     assert decoupling(halves(ride(200, np.nan))) is None
     assert halves(track(np.arange(600), speed=8, power=200)) is None
+
+
+CLIMBS = [{"first": 0, "last": 600}, {"first": 3000, "last": 3600}]
+
+
+def test_hard_early_climb_and_the_drop_after_it():
+    found = climb_pacing(ride(np.where(T <= 1800, 220, 165), 150), CLIMBS, ftp=200)
+    early, late = found["climbs"]
+    assert (early["over"], late["over"]) == (True, False)
+    assert (early["late"], late["late"]) == (False, True)
+    assert early["intensity"] == pytest.approx(1.1)
+    assert found["drop"] == pytest.approx(25)
+
+
+def test_short_climbs_may_be_harder():
+    power = ride(210, 150)
+    assert not climb_pacing(power, [{"first": 0, "last": 240}], ftp=200)["climbs"][0]["over"]
+    assert climb_pacing(power, [{"first": 0, "last": 600}], ftp=200)["climbs"][0]["over"]
+
+
+def test_climb_pacing_without_ftp_or_power():
+    found = climb_pacing(ride(200, 150), CLIMBS, ftp=None)
+    assert found["climbs"][0]["intensity"] is None and not found["climbs"][0]["over"]
+    assert found["drop"] == pytest.approx(0)
+    assert climb_pacing(ride(200, 150), CLIMBS[:1], ftp=200)["drop"] is None
+    assert climb_pacing(ride(np.nan, 150), CLIMBS, ftp=200) is None
+    assert climb_pacing(ride(200, 150), [], ftp=200) is None
+
+
+def test_ftp_that_the_ride_itself_disproves():
+    assert ftp_too_low(ride(152, 150), 130)
+    assert not ftp_too_low(ride(152, 150), 170)
+    assert not ftp_too_low(ride(np.nan, 150), 130)
+    # 짧게 세게 탄 것만으로는 FTP가 낮다고 보지 않는다
+    short = np.arange(900)
+    assert not ftp_too_low(track(short, speed=8, power=250), 200)

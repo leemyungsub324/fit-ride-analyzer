@@ -77,6 +77,44 @@ def test_ftp_and_weight_can_be_typed_in():
     assert tiles(app)["평균 W/kg"] != "–"
 
 
+def hilly(sensors=("power", "heart_rate", "cadence")):
+    """2km마다 60m를 오르내린다."""
+    rows = ride_rows(3000, sensors)
+    for row in rows:
+        position = row["distance"] % 4000
+        row["altitude"] = 50 + min(position, 4000 - position) * 0.03
+    return rows
+
+
+def test_analysis_tab():
+    app = run_with(build_fit(hilly(), weight=70))
+    tab = app.tabs[3]
+    pacing, climbs, gears, course = (table.value for table in tab.dataframe)
+    assert pacing[""].tolist()[0] == "평균 파워 (W)"
+    assert len(climbs) == 6 and (climbs["W/kg"] != "–").all()
+    assert len(gears) == 6
+    assert course["구간"].tolist()[:2] == ["오르막 1", "내리막"]
+    assert not tab.info
+
+    # 직접 적은 톱니 수는 AppTest가 지원하지 않아 브라우저에서 확인한다
+    tab.selectbox[0].set_value("11-34 (11단)").run()
+    assert not app.exception
+    assert "최저단 34×34 비율" in app.tabs[3].dataframe[2].value.columns
+    app.tabs[3].text_input[0].set_value("?").run()
+    assert not app.exception
+    assert len(app.tabs[3].warning) == 1
+
+
+@pytest.mark.parametrize(
+    "sensors", [("heart_rate", "cadence"), ("power", "cadence"), ("power", "heart_rate"), ()]
+)
+def test_analysis_tab_with_missing_sensors(sensors):
+    app = run_with(build_fit(hilly(sensors)))
+    notices = [m.value for m in app.tabs[3].info]
+    assert any("디커플링" in n for n in notices) == ({"power", "heart_rate"} - set(sensors) != set())
+    assert any("기어" in n for n in notices) == ("cadence" not in sensors)
+
+
 def test_device_settings_fill_the_inputs():
     app = run_with(build_fit(ride_rows(60), ftp=130, weight=67))
     assert [box.value for box in app.number_input] == [130, 67.0, 145]

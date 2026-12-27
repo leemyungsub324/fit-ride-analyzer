@@ -39,8 +39,12 @@ def metric_chart(
     average: float | None = None,
     digits: int = 0,
     stops: pd.DataFrame | None = None,
+    climbs: list[dict] | None = None,
 ):
-    """값 하나를 면으로 그린 그래프. average는 이미 scale을 곱한 값이다."""
+    """값 하나를 면으로 그린 그래프. average는 이미 scale을 곱한 값이다.
+
+    climbs를 주면 그 구간을 칠하고 번호를 붙인다 (by_distance일 때만).
+    """
     data = _axis(chart_series(track, column), by_distance)
     data["value"] *= scale
     x = _x(track, by_distance)
@@ -58,6 +62,18 @@ def metric_chart(
         .encode(x=x, y=y, y2=alt.datum(floor))
     )
     layers = [area]
+    if climbs and by_distance:
+        bands = pd.DataFrame(
+            {"x": c["start"] / 1000, "end": c["end"] / 1000, "number": str(i)}
+            for i, c in enumerate(climbs, 1)
+        )
+        bands["middle"] = (bands["x"] + bands["end"]) / 2
+        base = alt.Chart(bands)
+        layers.insert(0, base.mark_rect(color=ORANGE, opacity=0.25).encode(x=x, x2="end:Q"))
+        layers.append(
+            base.mark_text(color=ORANGE, fontSize=14, fontWeight="bold", baseline="top")
+            .encode(x="middle:Q", y=alt.value(2), text="number:N")
+        )
     if average is not None:
         rule = alt.Chart(pd.DataFrame({"value": [average]}))
         layers.append(rule.mark_rule(color=GRAY, strokeDash=[5, 4]).encode(y="value:Q"))

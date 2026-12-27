@@ -14,7 +14,7 @@ def summarize(track: pd.DataFrame, device_totals: dict | None = None) -> dict:
     평균은 이동 시간 기준이다. 파워는 페달을 멈춘 0W를 포함하고, 케이던스는 뺀다.
     """
     device_totals = device_totals or {}
-    summary = _segment(track)
+    summary = segment(track, 0, len(track) - 1)
     if device_totals.get("total_ascent") is not None:
         summary["ascent"] = device_totals["total_ascent"]
     if device_totals.get("total_descent") is not None:
@@ -47,11 +47,7 @@ def laps(track: pd.DataFrame, length: float = 5000) -> list[dict]:
         rows = np.flatnonzero(number == n)
         if not len(rows):
             continue  # 기록이 끊긴 사이에 통째로 지나간 구간
-        # 다음 구간의 첫 기록까지 포함해야 거리와 고도 차이가 빠지지 않는다
-        part = track.iloc[rows[0] : rows[-1] + 2].copy()
-        if rows[-1] + 1 < len(track):
-            part.iloc[-1, part.columns.get_indexer(["dt", "weight"])] = 0
-        lap = _segment(part)
+        lap = segment(track, rows[0], rows[-1])
         lap["start"], lap["end"] = n * length, min((n + 1) * length, total)
         result.append(lap)
     return result
@@ -73,7 +69,12 @@ def stops(track: pd.DataFrame, minimum: float = LONG_STOP) -> pd.DataFrame:
     return result[result["duration"] >= minimum].reset_index(drop=True)
 
 
-def _segment(part: pd.DataFrame) -> dict:
+def segment(track: pd.DataFrame, first: int, last: int) -> dict:
+    """first번째부터 last번째 기록까지의 요약. 알 수 없는 값은 None."""
+    # 다음 구간의 첫 기록까지 포함해야 거리와 고도 차이가 빠지지 않는다
+    part = track.iloc[first : last + 2].copy()
+    if last + 1 < len(track):
+        part.iloc[-1, part.columns.get_indexer(["dt", "weight"])] = 0
     moving_time = part["dt"].where(part["moving"], 0).sum()
     distance = part["distance"].iloc[-1] - part["distance"].iloc[0]
     pedaling = part["cadence"].where(part["cadence"] > 0)

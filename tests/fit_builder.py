@@ -105,6 +105,20 @@ def ride_rows(
     return rows
 
 
+def add_hills(rows: list[dict]) -> list[dict]:
+    """120m를 오르내리는 언덕을 넣고, 경사에 맞춰 속도와 기어를 바꾼다."""
+    ratios = [ring / cog for ring in (50, 34) for cog in (11, 13, 15, 17, 19, 21, 24, 27, 30)]
+    distance = 0.0
+    for row in rows:
+        speed = 8 - 4 * math.sin(distance / 1000)  # 경사는 최대 6%
+        row.update(distance=distance, speed=speed, altitude=110 - 60 * math.cos(distance / 1000))
+        if row["cadence"]:
+            ratio = min(ratios, key=lambda r: abs(speed / 2.105 / r * 60 - 82))
+            row["cadence"] = round(speed / 2.105 / ratio * 60)
+        distance += speed
+    return rows
+
+
 def main(folder: str) -> None:
     out = Path(folder)
     out.mkdir(parents=True, exist_ok=True)
@@ -112,7 +126,7 @@ def main(folder: str) -> None:
         "power", "heart_rate", "cadence", "temperature",
         "right_balance", "left_smoothness", "right_smoothness",
     )
-    rows = ride_rows(3 * 3600, everything, pause=(3600, 900), speed=lambda t: 8 + 3 * math.sin(t / 700))
+    rows = add_hills(ride_rows(3 * 3600, everything, pause=(3600, 900)))
     full = build_fit(rows, ascent=310, calories=1200, ftp=170, weight=67)
     samples = {
         "full.fit": full,

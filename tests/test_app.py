@@ -98,6 +98,10 @@ def test_analysis_tab():
     assert course["구간"].tolist()[:2] == ["오르막 1", "내리막"]
     assert [m.value[:5] for m in tab.info] == ["34×30"]  # 가장 가벼운 기어를 쓴 적이 없다
 
+    force = float(tiles(app)["페달을 민 힘 (kg)"])
+    app.tabs[3].number_input[1].set_value(150.0).run()
+    assert float(tiles(app)["페달을 민 힘 (kg)"]) == pytest.approx(force * 170 / 150, abs=0.1)
+
     # 직접 적은 톱니 수는 AppTest가 지원하지 않아 브라우저에서 확인한다
     tab.selectbox[0].set_value("11-34 (11단)").run()
     assert not app.exception

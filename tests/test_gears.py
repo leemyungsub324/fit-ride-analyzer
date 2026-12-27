@@ -1,7 +1,9 @@
 import numpy as np
 import pytest
 
-from ride.gears import CASSETTES, assign_gears, diagnose, gear_usage, parse_teeth
+from ride.gears import (
+    CASSETTES, assign_gears, diagnose, gear_usage, parse_teeth, wheel_circumference,
+)
 from tests.test_summary import track
 
 RINGS, COGS, WHEEL = [50, 34], CASSETTES["11-30 (11단)"], 2.105
@@ -98,3 +100,11 @@ def test_stopping_and_coasting_do_not_count_as_slow_cadence():
     t = np.arange(600)
     ride = track(t, speed=speed_in(34, 24, 80), cadence=np.where(t < 300, 80, 0), power=np.where(t < 300, 200, 0))
     assert diagnose(ride, [{"first": 0, "last": 599}], RINGS, COGS, WHEEL)["total"]["low_share"] == 0
+
+
+@pytest.mark.parametrize("text, meters", [
+    ("700×30c", 2.143), ("700x30", 2.143), (" 700 X 25C ", 2.111), ("2143", 2.143), ("2105 mm", 2.105),
+    ("", None), ("30", None), ("9999", None), ("26x2.0", None),
+])
+def test_wheel_circumference(text, meters):
+    assert wheel_circumference(text) == (None if meters is None else pytest.approx(meters, abs=0.001))

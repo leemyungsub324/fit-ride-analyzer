@@ -1,5 +1,6 @@
 """속도와 케이던스로 어떤 기어를 썼는지 추정한다."""
 
+import math
 import re
 
 import numpy as np
@@ -12,6 +13,7 @@ CASSETTES = {
     "11-30 (12단)": [11, 12, 13, 14, 15, 16, 17, 19, 21, 24, 27, 30],
     "11-34 (12단)": [11, 12, 13, 14, 15, 17, 19, 21, 24, 27, 30, 34],
 }
+TIRE_WIDTHS = (23, 25, 28, 30, 32, 35, 38, 40, 45)  # mm, 700c
 TOLERANCE = 0.04  # 기어비가 이보다 크게 어긋나면 변속 중이거나 헛도는 순간으로 보고 뺀다
 
 
@@ -19,6 +21,19 @@ def parse_teeth(text: str) -> list[int]:
     """'50-34'나 '11, 12, 13'처럼 적은 톱니 수. 잘못 적었으면 빈 목록."""
     teeth = [int(number) for number in re.findall(r"\d+", text)]
     return sorted(set(teeth)) if teeth and all(9 <= t <= 70 for t in teeth) else []
+
+
+def wheel_circumference(text: str) -> float | None:
+    """'700×30c'처럼 적은 타이어나 '2143'처럼 mm로 적은 둘레를 m로. 알 수 없으면 None.
+
+    타이어는 림 지름 622mm에 타이어 폭을 두 번 더해 계산한다. 실제 둘레는 공기압과 체중에 따라 1% 정도 다르다.
+    """
+    text = text.strip()
+    tire = re.fullmatch(r"700\s*[xX×*]\s*(\d{2})\s*[cC]?", text)
+    if tire:
+        return (622 + 2 * int(tire[1])) * math.pi / 1000
+    length = re.fullmatch(r"(\d{4})\s*(mm)?", text)
+    return int(length[1]) / 1000 if length and 1000 <= int(length[1]) <= 3000 else None
 
 
 def assign_gears(

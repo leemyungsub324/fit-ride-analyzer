@@ -21,6 +21,9 @@ _FIELDS = {
     "temperature": ("temperature",),
     "left_smoothness": ("left_pedal_smoothness",),
     "right_smoothness": ("right_pedal_smoothness",),
+    "stance_time": ("stance_time",),  # ms
+    "vertical_oscillation": ("vertical_oscillation",),  # 파일에는 mm, 표에는 cm
+    "step_length": ("step_length",),  # 파일에는 mm, 표에는 m
 }
 _COLUMNS = [*_FIELDS, "right_balance"]
 _SEMICIRCLE = 180 / 2**31  # FIT 좌표 단위를 도(degree)로 바꾸는 값
@@ -50,12 +53,15 @@ class Ride:
     device_totals: dict[str, float] = field(default_factory=dict)
     # 기기에 저장된 ftp (W), weight (kg), max_heart_rate (bpm). 없는 항목은 키도 없다.
     settings: dict[str, float] = field(default_factory=dict)
+    # FIT 종목 이름 (cycling, running 등). 파일에 없으면 None. 여러 종목이면 첫 종목
+    sport: str | None = None
 
 
 def parse_fit(data: bytes) -> Ride:
     rows = []
     totals = {}
     found = {}
+    sport = None
     truncated = False
     try:
         with warnings.catch_warnings():
@@ -69,6 +75,9 @@ def parse_fit(data: bytes) -> Ride:
                     if frame.name == "record":
                         rows.append(_read_record(frame))
                         continue
+                    if frame.name in ("session", "sport") and sport is None:
+                        value = frame.get_value("sport", fallback=None)
+                        sport = value if isinstance(value, str) else None
                     if frame.name == "session":
                         for name in _DEVICE_TOTALS:
                             value = frame.get_value(name, fallback=None)
@@ -96,6 +105,8 @@ def parse_fit(data: bytes) -> Ride:
     records["heart_rate"] = records["heart_rate"].where(records["heart_rate"] > 0)
 
     records[["latitude", "longitude"]] *= _SEMICIRCLE
+    records["vertical_oscillation"] /= 10
+    records["step_length"] /= 1000
 
     records = (
         records.sort_values("timestamp", kind="stable")
@@ -108,7 +119,7 @@ def parse_fit(data: bytes) -> Ride:
     for source, name in _SETTINGS.items():
         if source in found:
             settings.setdefault(name, found[source])
-    return Ride(records, truncated, totals, settings)
+    return Ride(records, truncated, totals, settings, sport)
 
 
 def _read_record(frame) -> dict:
@@ -116,6 +127,10 @@ def _read_record(frame) -> dict:
     for column, names in _FIELDS.items():
         values = (frame.get_value(name, fallback=None) for name in names)
         row[column] = next((value for value in values if value is not None), None)
+    # 러닝 케이던스의 홀수 걸음은 소수 필드에 나뉘어 있다
+    fraction = frame.get_value("fractional_cadence", fallback=None)
+    if row["cadence"] is not None and fraction:
+        row["cadence"] += fraction
     # 맨 위 비트가 1이면 아래 7비트가 오른발 비율(%)이다. 0이면 어느 발인지 알 수 없다.
     balance = frame.get_value("left_right_balance", fallback=None, raw_value=True)
     if isinstance(balance, int) and balance != 0xFF and balance & 0x80:

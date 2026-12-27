@@ -3,6 +3,7 @@
 import altair as alt
 import pandas as pd
 
+from ride.running import pace
 from ride.series import chart_series, route_points
 
 GRAY = "#8a8a8a"  # 밝은 화면과 어두운 화면에서 모두 읽히는 보조 색
@@ -19,7 +20,11 @@ ROUTE_METRICS = {
     "파워": ("power", "W"),
     "심박": ("heart_rate", "bpm"),
     "고도": ("altitude", "m"),
+    "페이스": ("pace", "분/km"),
 }
+SLOWEST_PACE = 15  # 분/km. 이보다 느리면 멈췄거나 걷는 것으로 보고 페이스 그래프에서 뺀다
+# Vega 식: 5.5를 '5:30'으로
+PACE_LABEL = "floor(round(datum.value * 60) / 60) + ':' + format(round(datum.value * 60) % 60, '02d')"
 
 
 def clock(seconds: float) -> str:
@@ -81,6 +86,48 @@ def metric_chart(
         layers.append(_stop_rules(stops, by_distance))
     layers.append(_hover(data, x, y, color, [(f"{name} ({unit})", "value", digits)]))
     return alt.layer(*layers).properties(height=200)
+
+
+def pace_chart(track: pd.DataFrame, by_distance: bool, average: float | None):
+    """페이스 그래프. 빠를수록 위로 간다. average는 m/s."""
+    data = _axis(chart_series(track, "speed"), by_distance)
+    # GPS 속도의 흔들림을 줄인다. 기록이 끊긴 곳은 이어 붙이지 않는다
+    data["value"] = data["value"].rolling(5, center=True, min_periods=1).mean().where(data["value"].notna())
+    data["label"] = data["value"].map(pace)
+    data["value"] = _minutes(data["value"])
+    fast, slow = data["value"].min(), data["value"].quantile(0.98)
+    margin = max((slow - fast) * 0.1, 0.1)
+    domain = [slow + margin, max(fast - margin, 0)]
+    x = _x(track, by_distance)
+    y = alt.Y(
+        "value:Q", title="분/km", scale=alt.Scale(domain=domain, nice=False, clamp=True),
+        axis=alt.Axis(labelExpr=PACE_LABEL),
+    )
+    area = (
+        alt.Chart(data)
+        .mark_area(color=GREEN, opacity=0.3, line={"color": GREEN, "strokeWidth": 1.2})
+        .encode(x=x, y=y, y2=alt.datum(domain[0]))
+    )
+    layers = [area]
+    if average:
+        rule = alt.Chart(pd.DataFrame({"value": [1000 / average / 60]}))
+        layers.append(rule.mark_rule(color=GRAY, strokeDash=[5, 4]).encode(y="value:Q"))
+    nearest = _nearest("x")
+    layers.append(
+        alt.Chart(data.dropna(subset="value"))
+        .mark_circle(color=GREEN, size=70)
+        .encode(
+            x=x, y=y, opacity=alt.condition(nearest, alt.value(1), alt.value(0)),
+            tooltip=[alt.Tooltip("clock:N", title="경과 시간"), alt.Tooltip("label:N", title="페이스 (분/km)")],
+        )
+        .add_params(nearest)
+    )
+    return alt.layer(*layers).properties(height=200)
+
+
+def _minutes(speed: pd.Series) -> pd.Series:
+    """m/s를 분/km로. SLOWEST_PACE보다 느리면 NaN."""
+    return (1000 / 60 / speed.where(speed > 0)).where(lambda minutes: minutes <= SLOWEST_PACE)
 
 
 def smoothness_chart(track: pd.DataFrame, by_distance: bool):
@@ -212,19 +259,24 @@ def _hover(data: pd.DataFrame, x, y, color: str, values: list[tuple[str, str, in
 
 def route_data(track: pd.DataFrame) -> pd.DataFrame:
     data = route_points(track)
+    data["pace"], data["pace_label"] = _minutes(data["speed"]), data["speed"].map(pace)
     data["speed"] *= 3.6
     data["km"] = data["distance"] / 1000
     data["clock"] = data["elapsed_s"].map(clock)
     return data
 
 
-def route_map(data: pd.DataFrame, stops: pd.DataFrame, metric: str, theme: str):
+def route_map(data: pd.DataFrame, stops: pd.DataFrame, metric: str, theme: str, names: list[str]):
     """외부 지도 타일 없이 GPS 점만으로 그린 경로."""
     column, unit = ROUTE_METRICS[metric]
     points = data.dropna(subset=["latitude", "longitude"]).copy()
     points["next_latitude"] = points["latitude"].shift(-1)
     points["next_longitude"] = points["longitude"].shift(-1)
     low, high = points[column].quantile([0.02, 0.98])  # 순간적으로 튀는 값에 색이 쏠리지 않게
+    legend = {"format": ".0f"}
+    if metric == "페이스":
+        low, high = high, low  # 빠를수록 진하게
+        legend = {"labelExpr": PACE_LABEL}
 
     segment = {
         "longitude": "longitude:Q",
@@ -243,7 +295,7 @@ def route_map(data: pd.DataFrame, stops: pd.DataFrame, metric: str, theme: str):
                 f"{column}:Q",
                 title=f"{metric} ({unit})",
                 scale=alt.Scale(domain=[low, high], range=RAMPS[theme], clamp=True),
-                legend=alt.Legend(orient="top", gradientLength=200, format=".0f"),
+                legend=alt.Legend(orient="top", gradientLength=200, **legend),
             ),
         )
     )
@@ -255,7 +307,7 @@ def route_map(data: pd.DataFrame, stops: pd.DataFrame, metric: str, theme: str):
             longitude="longitude:Q",
             latitude="latitude:Q",
             opacity=alt.condition(nearest, alt.value(1), alt.value(0)),
-            tooltip=_route_tooltip(points),
+            tooltip=_route_tooltip(points, names),
         )
         .add_params(nearest)
     )
@@ -292,12 +344,15 @@ def _stop_rules(stops: pd.DataFrame, by_distance: bool):
     )
 
 
-def _route_tooltip(points: pd.DataFrame) -> list:
+def _route_tooltip(points: pd.DataFrame, names: list[str]) -> list:
     tooltip = [alt.Tooltip("clock:N", title="경과 시간")]
     if points["km"].notna().any():
         tooltip.append(alt.Tooltip("km:Q", title="거리 (km)", format=".1f"))
-    for name, (column, unit) in ROUTE_METRICS.items():
-        if points[column].notna().any():
+    for name in names:
+        column, unit = ROUTE_METRICS[name]
+        if name == "페이스":
+            tooltip.append(alt.Tooltip("pace_label:N", title=f"{name} ({unit})"))
+        else:
             tooltip.append(alt.Tooltip(f"{column}:Q", title=f"{name} ({unit})", format=".0f"))
     return tooltip
 

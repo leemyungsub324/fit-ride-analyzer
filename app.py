@@ -3,7 +3,7 @@ import streamlit as st
 
 import charts
 from ride.climbs import course, find_climbs
-from ride.assessment import FAIR, GOOD, POOR, assess, highlights
+from ride.assessment import assess
 from ride.gears import (
     CASSETTES,
     LOW_CADENCE,
@@ -27,20 +27,14 @@ from ride.pedaling import balance, style
 from ride.parser import FitFileError, Ride, parse_fit
 from ride.summary import laps, stops, summarize, value_range
 from ride.track import build_track
+from run_view import show_run
+from views import graph_tools, has, show_assessment, show_route, text
 
 
 @st.cache_data(max_entries=1, show_spinner="파일을 읽는 중입니다…")
 def load_ride(data: bytes) -> tuple[Ride, pd.DataFrame]:
     ride = parse_fit(data)
     return ride, build_track(ride.records)
-
-
-def text(value: float | None, unit: str = "", digits: int = 0, scale: float = 1) -> str:
-    return "–" if value is None else f"{value * scale:,.{digits}f}{unit}"
-
-
-def has(track: pd.DataFrame, column: str) -> bool:
-    return bool(track[column].notna().any())
 
 
 def ask_rider(ride: Ride, track: pd.DataFrame) -> tuple[int | None, float | None, int | None]:
@@ -132,21 +126,6 @@ def show_best_power(track: pd.DataFrame, weight: float | None) -> None:
     st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
 
 
-def show_route(track: pd.DataFrame, long_stops: pd.DataFrame) -> None:
-    st.subheader("경로")
-    data = charts.route_data(track)
-    located = data.dropna(subset=["latitude", "longitude"])
-    metrics = [n for n, (c, _) in charts.ROUTE_METRICS.items() if located[c].notna().any()]
-    if len(located[["latitude", "longitude"]].drop_duplicates()) < 2 or not metrics:
-        st.info("이 파일에는 GPS 기록이 없어 경로를 그릴 수 없습니다.")
-        return
-    metric = st.radio("경로 색상", metrics, horizontal=True)
-    theme = "light" if st.context.theme.type == "light" else "dark"
-    st.altair_chart(charts.route_map(data, long_stops, metric, theme), width="stretch")
-    if not long_stops.empty:
-        st.caption("빨간 원은 1분 30초 이상 멈춘 곳입니다.")
-
-
 def show_laps(track: pd.DataFrame) -> None:
     rows = [
         {
@@ -169,28 +148,7 @@ def show_laps(track: pd.DataFrame) -> None:
 
 
 def show_graphs(track: pd.DataFrame, summary: dict, long_stops: pd.DataFrame) -> None:
-    by_distance = False
-    if summary["distance"]:
-        by_distance = st.radio("가로축", ["거리", "시간"], horizontal=True) == "거리"
-
-    def section(name: str, columns: list[str], note: str, chart) -> None:
-        st.subheader(name)
-        if any(has(track, column) for column in columns):
-            st.caption(note)
-            st.altair_chart(chart(), width="stretch")
-        else:
-            st.info(f"이 파일에는 {name} 기록이 없습니다.")
-
-    def metric(name, column, unit, color, *, show, scale=1.0, zero=True, digits=0, skip_zero=False,
-               extra="", marks=None):
-        found = value_range(track, column, skip_zero)
-        labels = {"min": "최소", "avg": "평균", "max": "최대"}
-        note = " · ".join(f"{labels[k]} {text(found[k], '', digits, scale)}" for k in show) + extra
-        average = found["avg"] * scale if "avg" in show and found["avg"] is not None else None
-        section(name, [column], note, lambda: charts.metric_chart(
-            track, column, name, unit, color, by_distance, scale, zero, average, digits, marks
-        ))
-
+    by_distance, section, metric = graph_tools(track, summary)
     metric("속도", "speed", "km/h", charts.GREEN, show=("avg", "max"), scale=3.6, digits=1)
     metric("심박", "heart_rate", "bpm", charts.RED, show=("avg", "max"), zero=False)
     metric("파워", "power", "W", charts.ORANGE, show=("avg", "max"))
@@ -318,28 +276,6 @@ def ask_bike() -> tuple[dict | None, float]:
         "rings": rings, "cogs": cogs, "circumference": wheel,
         "new_cog": new_cog if new_cog > max(cogs) else None,
     }, crank
-
-
-LEVEL_ICONS = {GOOD: "🟢", FAIR: "🟡", POOR: "🔴"}
-
-
-def show_assessment(verdicts: list, ftp_low: bool) -> None:
-    st.subheader("총평")
-    if ftp_low:
-        st.warning(
-            "1시간 넘게 입력한 FTP보다 높은 강도로 탔거나 20분 최대 파워가 FTP를 넘었습니다. "
-            "FTP가 실제보다 낮아 보여, FTP가 필요한 평가는 뺐습니다. 위에서 FTP를 고치면 다시 평가합니다."
-        )
-    for column, verdict in zip(st.columns(len(verdicts)), verdicts):
-        with column.container(border=True):
-            st.markdown(f"**{verdict.area}**  \n{LEVEL_ICONS.get(verdict.level, '⚪')} {verdict.level}")
-            st.caption(verdict.reason)
-    good, fixes = highlights(verdicts)
-    if good:
-        st.markdown(f"**잘한 점**\n- {good.area}: {good.reason}")
-    if fixes:
-        st.markdown("**다음에 바꿔볼 점**\n" + "\n".join(f"- {v.area}: {v.advice}" for v in fixes))
-    st.caption("AI 없이 정해진 수치 기준으로 평가합니다. 기록이 없거나 추정이 약한 항목은 판단하지 않습니다.")
 
 
 def show_climbs(track: pd.DataFrame, climbs: list[dict], weight: float | None) -> None:
@@ -545,8 +481,8 @@ def show_course(track: pd.DataFrame, climbs: list[dict], long_stops: pd.DataFram
     st.caption("내리막은 40m 이상 내려간 구간, 정차는 1분 30초 이상 멈춘 곳만 적습니다.")
 
 
-st.set_page_config(page_title="라이딩 분석", page_icon="🚴", layout="wide")
-st.title("라이딩 분석")
+st.set_page_config(page_title="라이딩·러닝 분석", page_icon="🚴", layout="wide")
+st.title("라이딩·러닝 분석")
 st.caption("파일은 이 브라우저 안에서만 분석하며, 저장하거나 전송하지 않습니다.")
 
 # 파일을 올리기 전이나 오류가 났을 때도 보이도록 하단 표시를 먼저 그린다
@@ -568,6 +504,14 @@ with body:
     if ride.truncated:
         st.warning("파일 뒷부분이 손상되어 읽을 수 있는 앞부분만 표시합니다.")
 
+    running = ride.sport == "running"
+    if ride.sport not in ("running", "cycling", "e_biking"):
+        st.info("파일에서 라이딩인지 러닝인지 알 수 없습니다.")
+        running = st.radio("종목", ["라이딩", "러닝"], horizontal=True) == "러닝"
+    if running:
+        show_run(ride, track)
+        st.stop()
+
     ftp, weight, max_heart_rate = ask_rider(ride, track)
     summary = summarize(track, ride.device_totals)
     long_stops = stops(track)
@@ -576,7 +520,7 @@ with body:
     summary_tab, graph_tab, zone_tab, analysis_tab = st.tabs(["요약", "그래프", "존", "분석"])
     with summary_tab:
         show_tiles(summary, intensity(track, ftp, weight))
-        show_route(track, long_stops)
+        show_route(track, long_stops, ["속도", "파워", "심박", "고도"])
         show_ranges(track)
         show_laps(track)
         show_best_power(track, weight)
@@ -594,7 +538,13 @@ with body:
         pedaling, sides = style(track, trusted_ftp), balance(track)
         pacing = climb_pacing(track, climbs, trusted_ftp)
         new_cog = bike["new_cog"] if bike else None
-        show_assessment(assess(gear, pedaling, sides, pacing, parts, drift, ftp_low, new_cog), ftp_low)
+        st.subheader("총평")
+        if ftp_low:
+            st.warning(
+                "1시간 넘게 입력한 FTP보다 높은 강도로 탔거나 20분 최대 파워가 FTP를 넘었습니다. "
+                "FTP가 실제보다 낮아 보여, FTP가 필요한 평가는 뺐습니다. 위에서 FTP를 고치면 다시 평가합니다."
+            )
+        show_assessment(assess(gear, pedaling, sides, pacing, parts, drift, ftp_low, new_cog))
         show_climbs(track, climbs, weight)
         show_gears(track, climbs, bike, gear)
         show_pedaling(pedaling, sides, crank)

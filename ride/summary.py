@@ -17,10 +17,22 @@ def summarize(track: pd.DataFrame, device_totals: dict | None = None) -> dict:
     summary = _segment(track)
     if device_totals.get("total_ascent") is not None:
         summary["ascent"] = device_totals["total_ascent"]
+    if device_totals.get("total_descent") is not None:
+        summary["descent"] = device_totals["total_descent"]
     summary["calories"] = device_totals.get("total_calories")
-    summary["max_power"] = _known(track["power"].max())
-    summary["max_heart_rate"] = _known(track["heart_rate"].max())
     return summary
+
+
+def value_range(track: pd.DataFrame, column: str, skip_zero: bool = False) -> dict:
+    """한 열의 min, avg, max. 평균은 이동 시간 기준. 기록이 없으면 모두 None."""
+    values = track[column]
+    if skip_zero:
+        values = values.where(values > 0)
+    return {
+        "min": _known(values.min()),
+        "avg": _mean(values, track["weight"]),
+        "max": _known(values.max()),
+    }
 
 
 def laps(track: pd.DataFrame, length: float = 5000) -> list[dict]:

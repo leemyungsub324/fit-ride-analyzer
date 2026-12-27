@@ -16,11 +16,12 @@ def build_track(records: pd.DataFrame) -> pd.DataFrame:
     - dt: 다음 기록까지의 시간 (초). 마지막 줄은 0
     - moving: 다음 기록까지 이동 중이었는지
     - weight: 평균을 낼 때의 비중 (초). 정차 중이거나 기록이 끊긴 구간은 0
-    - power, cadence: 0만 들어 있으면 센서가 없는 것으로 보고 NaN으로 바꾼다
+    - grade: 기기 기록이 없으면 고도와 거리로 계산한 경사도 (%)
+    - 파워, 케이던스, 페달 부드러움: 0만 들어 있으면 센서가 없는 것으로 보고 NaN으로 바꾼다
     - ascent, descent: 누적 상승, 하강 (m). 고도가 없으면 NaN
     """
     track = records.copy()
-    for sensor in ("power", "cadence"):
+    for sensor in ("power", "cadence", "left_smoothness", "right_smoothness"):
         if not (track[sensor] > 0).any():
             track[sensor] = float("nan")  # 센서 없이 0만 저장한 파일
     track["dt"] = -track["elapsed_s"].diff(-1).fillna(0)
@@ -38,7 +39,21 @@ def build_track(records: pd.DataFrame) -> pd.DataFrame:
     track["moving"] = moving & (track["dt"] > 0)
     track["weight"] = track["dt"].where(track["moving"] & ~gap, 0.0)
     track["ascent"], track["descent"] = _cumulative_climb(track["altitude"])
+    if track["grade"].isna().all():
+        track["grade"] = _grade(track)
     return track
+
+
+def _grade(track: pd.DataFrame) -> pd.Series:
+    """앞뒤 50m, 모두 100m 구간의 평균 경사도."""
+    known = track[["distance", "altitude"]].dropna().groupby("distance")["altitude"].mean()
+    if len(known) < 2 or known.index[-1] < 100:
+        return track["grade"]
+    distance = track["distance"].to_numpy()
+    ahead = np.minimum(distance + 50, known.index[-1])
+    behind = np.maximum(distance - 50, known.index[0])
+    rise = np.interp(ahead, known.index, known) - np.interp(behind, known.index, known)
+    return pd.Series(rise / (ahead - behind) * 100, index=track.index)
 
 
 def _clean_distance(track: pd.DataFrame) -> pd.Series:

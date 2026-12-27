@@ -3,11 +3,14 @@ import pandas as pd
 import pytest
 
 from ride.parser import parse_fit
-from ride.summary import laps, stops, summarize
+from ride.summary import laps, stops, summarize, value_range
 from ride.track import build_track
 from tests.fit_builder import build_fit, ride_rows
 
-COLUMNS = ["power", "heart_rate", "cadence", "speed", "altitude", "distance", "latitude", "longitude"]
+COLUMNS = [
+    "power", "heart_rate", "cadence", "speed", "altitude", "distance", "latitude", "longitude",
+    "grade", "temperature", "left_smoothness", "right_smoothness", "right_balance",
+]
 
 
 def track(seconds, **columns):
@@ -113,6 +116,26 @@ def test_device_totals_win_over_calculated_ascent():
     assert summarize(data)["ascent"] == 50
     assert summarize(data, {"total_ascent": 61, "total_calories": 900})["ascent"] == 61
     assert summarize(data, {"total_ascent": 61, "total_calories": 900})["calories"] == 900
+
+
+def test_value_range():
+    ride = track([0, 1, 2, 3], speed=10, cadence=[0, 60, 90, 90])
+    assert value_range(ride, "cadence", skip_zero=True) == {"min": 60, "avg": 75, "max": 90}
+    assert value_range(ride, "cadence")["min"] == 0
+    assert value_range(ride, "power") == {"min": None, "avg": None, "max": None}
+
+
+def test_grade_is_calculated_only_when_the_device_has_none():
+    t = np.arange(201)
+    climb = dict(speed=10, distance=t * 10, altitude=100 + t * 0.5)
+    assert track(t, **climb)["grade"].to_numpy() == pytest.approx(5)
+    assert track(t, grade=3, **climb)["grade"].eq(3).all()
+    assert track(t, speed=10, distance=t * 10)["grade"].isna().all()
+
+
+def test_grade_survives_standing_still():
+    grade = track(np.arange(300), distance=np.minimum(np.arange(300), 200) * 5.0, altitude=50)["grade"]
+    assert grade.eq(0).all()
 
 
 def test_laps_add_up_to_the_whole_ride():

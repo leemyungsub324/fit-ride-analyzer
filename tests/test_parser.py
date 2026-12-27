@@ -5,7 +5,8 @@ from tests.fit_builder import START, build_fit, ride_rows
 
 COLUMNS = [
     "timestamp", "elapsed_s", "power", "heart_rate", "cadence", "speed", "altitude", "distance",
-    "latitude", "longitude",
+    "latitude", "longitude", "grade", "temperature", "left_smoothness", "right_smoothness",
+    "right_balance",
 ]
 
 
@@ -13,13 +14,15 @@ def test_reads_all_sensor_values():
     row = {
         "timestamp": START, "power": 210, "heart_rate": 151, "cadence": 88,
         "speed": 8.5, "altitude": 123.4, "distance": 1234.56,
-        "latitude": 0.0123, "longitude": -0.0456,
+        "latitude": 0.0123, "longitude": -0.0456, "grade": -5.25, "temperature": -3,
+        "left_smoothness": 27.5, "right_smoothness": 28, "right_balance": 51,
     }
     ride = parse_fit(build_fit([row]))
     record = ride.records.iloc[0]
     assert list(ride.records.columns) == COLUMNS
     assert record["timestamp"].isoformat() == "2024-11-08T11:33:20+00:00"
-    for name in ("power", "heart_rate", "cadence", "speed", "altitude", "distance"):
+    for name in ("power", "heart_rate", "cadence", "speed", "altitude", "distance",
+                 "grade", "temperature", "left_smoothness", "right_smoothness", "right_balance"):
         assert record[name] == pytest.approx(row[name])
     assert record["latitude"] == pytest.approx(0.0123, abs=1e-6)
     assert record["longitude"] == pytest.approx(-0.0456, abs=1e-6)
@@ -39,16 +42,20 @@ def test_missing_sensors_become_empty_columns(sensors):
     ride = parse_fit(build_fit(ride_rows(60, sensors=sensors)))
     assert list(ride.records.columns) == COLUMNS
     for name in ("power", "heart_rate", "cadence"):
-        assert ride.has(name) == (name in sensors)
-        if name not in sensors:
-            assert ride.records[name].isna().all()
+        assert ride.records[name].notna().any() == (name in sensors)
 
 
-def test_sensor_that_only_writes_zero_or_invalid_counts_as_missing():
-    rows = [{"timestamp": START + t, "power": 0, "heart_rate": None} for t in range(5)]
-    ride = parse_fit(build_fit(rows))
-    assert not ride.has("power")
-    assert not ride.has("heart_rate")
+def test_invalid_values_become_empty():
+    rows = [{"timestamp": START, "power": None, "heart_rate": None, "right_balance": None}]
+    record = parse_fit(build_fit(rows)).records.iloc[0]
+    assert record[["power", "heart_rate", "right_balance"]].isna().all()
+
+
+def test_reads_rider_settings_saved_on_the_device():
+    rows = ride_rows(5)
+    assert parse_fit(build_fit(rows)).settings == {}
+    assert parse_fit(build_fit(rows, ftp=130, weight=67.5)).settings == {"ftp": 130, "weight": 67.5}
+    assert parse_fit(build_fit(rows, ftp=0)).settings == {}
 
 
 def test_zero_is_kept_for_power_and_cadence_but_not_heart_rate():

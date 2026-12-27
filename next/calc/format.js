@@ -1,11 +1,11 @@
 // 숫자를 화면에 적는 글자로 바꾼다.
 
-/** 천 단위 쉼표를 넣은 숫자. 알 수 없는 값은 '–'. */
-export function text(value, digits = 0, scale = 1) {
+/** 천 단위 쉼표를 넣은 숫자. 알 수 없는 값은 단위 없이 '–'. */
+export function text(value, digits = 0, scale = 1, unit = "") {
   if (value === null || value === undefined || Number.isNaN(value)) return "–";
   const [whole, part] = (value * scale).toFixed(digits).split(".");
   const grouped = whole.replace(/\B(?=(\d{3})+$)/g, ",");
-  return part ? `${grouped}.${part}` : grouped;
+  return (part ? `${grouped}.${part}` : grouped) + unit;
 }
 
 export const signed = (value, digits = 0) => (value >= 0 ? "+" : "") + value.toFixed(digits);

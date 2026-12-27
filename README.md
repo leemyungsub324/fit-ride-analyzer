@@ -15,7 +15,17 @@
 | `ride/` | .fit 읽기와 계산. Streamlit을 쓰지 않는다 |
 | `tests/` | 테스트. 합성 .fit을 코드로 만들어 쓴다 |
 | `index.html` | stlite로 `app.py`를 브라우저에서 실행 |
+| `next/` | 자바스크립트로 다시 만든 새 버전. 아래 참고 |
 | `.nojekyll` | GitHub Pages가 `__init__.py`를 빼지 않게 한다 |
+
+## 새 버전 (`next/`)
+
+파이썬을 내려받지 않아 바로 열리는 자바스크립트 버전입니다. https://leemyungsub324.github.io/fit-ride-analyzer/next/ 에서 미리 볼 수 있고, 확인이 끝나면 원래 주소를 이 버전으로 바꿉니다.
+
+- 외부 라이브러리와 빌드 과정이 없습니다. 파일을 그대로 배포합니다.
+- `next/calc/`는 계산, `charts.js`는 SVG 그래프, `ride-view.js`와 `run-view.js`는 화면입니다.
+- `tests/test_js_parity.py`가 합성 파일을 두 버전으로 계산해 값이 같은지 비교합니다. 전환하기 전에는 계산을 고칠 때 `ride/`와 `next/calc/`를 함께 고칩니다.
+- 테스트에 쓰는 Node는 `requirements-dev.txt`로 `.venv` 안에만 설치됩니다.
 
 ## 계산 기준
 
@@ -56,7 +66,7 @@ python -m venv .venv
 ## 개인정보
 
 - 실제 라이딩 파일(`.fit`, `.gpx`, `.tcx`)과 거기서 뽑은 좌표는 테스트와 샘플을 포함해 커밋하지 않는다.
-- `index.html`의 Content-Security-Policy가 패키지 서버 외의 연결을 막는다. 지도 타일 같은 외부 서버를 추가하지 않는다.
+- `index.html`의 Content-Security-Policy가 패키지 서버 외의 연결을 막는다. `next/index.html`은 모든 외부 연결을 막는다. 지도 타일 같은 외부 서버를 추가하지 않는다.
 
 ---
 

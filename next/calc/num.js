@@ -118,3 +118,11 @@ export function secondHalf(track) {
   const middle = moving[moving.length - 1] / 2;
   return Array.from(moving, (value) => value > middle);
 }
+
+/** NaN을 뺀 값의 분위수. share는 0에서 1. 값이 없으면 NaN. */
+export function quantile(values, share) {
+  const sorted = Float64Array.from(values.filter((value) => !Number.isNaN(value))).sort();
+  const position = (sorted.length - 1) * share;
+  const below = sorted[Math.floor(position)];
+  return sorted.length ? below + (sorted[Math.ceil(position)] - below) * (position % 1) : NaN;
+}

@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from ride.gears import CASSETTES, assign_gears, gear_usage, parse_teeth
+from ride.gears import CASSETTES, assign_gears, diagnose, gear_usage, parse_teeth
 from tests.test_summary import track
 
 RINGS, COGS, WHEEL = [50, 34], CASSETTES["11-30 (11단)"], 2.105
@@ -47,3 +47,54 @@ def test_cassettes_match_their_names():
     for name, cogs in CASSETTES.items():
         assert name.startswith(f"{cogs[0]}-{cogs[-1]} ({len(cogs)}단")
         assert cogs == sorted(set(cogs))
+
+
+def climb_in(gear, cadence, seconds=600, new_cog=34):
+    ride = track(np.arange(seconds + 1), speed=speed_in(*gear, cadence), cadence=cadence, power=200)
+    return diagnose(ride, [{"first": 0, "last": seconds}], RINGS, COGS, WHEEL, new_cog)
+
+
+def test_slow_cadence_in_the_lightest_gear_means_not_enough_gears():
+    found = climb_in((34, 30), 51)
+    assert found["total"]["verdict"] == found["climbs"][0]["verdict"] == "부족"
+    assert found["total"]["at_lowest_share"] == 1
+    assert found["total"]["advised"] == (34, 30)
+    assert found["total"]["cadence_new"] == pytest.approx(51 * 34 / 30)
+    assert found["lowest_used"] and not found["input_wrong"]
+
+
+def test_slow_cadence_in_a_heavier_gear_means_gears_were_left():
+    found = climb_in((34, 21), 54)
+    assert found["total"]["verdict"] == "남음"
+    # 가장 가벼운 30T(77rpm)가 27T(69rpm)보다 75rpm에 가깝다
+    assert found["total"]["advised"] == (34, 30)
+    assert found["total"]["cadence_advised"] == pytest.approx(54 * 30 / 21)
+    # 34×15로 밟았다면 가장 가벼운 기어까지 갈 필요는 없다
+    assert climb_in((34, 15), 54)["total"]["advised"] == (34, 21)
+    assert not found["lowest_used"]
+
+
+def test_good_cadence_is_not_a_gear_problem():
+    total = climb_in((34, 24), 80)["total"]
+    assert total["verdict"] == "유지"
+    assert total["low_cadence"] is None and total["cadence_new"] is None
+
+
+def test_impossible_ratio_means_wrong_input():
+    assert climb_in((34, 36), 55)["input_wrong"]
+
+
+def test_new_cassette_is_optional():
+    assert climb_in((34, 30), 51, new_cog=None)["total"]["cadence_new"] is None
+
+
+def test_no_diagnosis_without_climbs_or_cadence():
+    ride = track(np.arange(100), speed=5, power=200)
+    assert diagnose(ride, [{"first": 0, "last": 99}], RINGS, COGS, WHEEL) is None
+    assert diagnose(ride, [], RINGS, COGS, WHEEL) is None
+
+
+def test_stopping_and_coasting_do_not_count_as_slow_cadence():
+    t = np.arange(600)
+    ride = track(t, speed=speed_in(34, 24, 80), cadence=np.where(t < 300, 80, 0), power=np.where(t < 300, 200, 0))
+    assert diagnose(ride, [{"first": 0, "last": 599}], RINGS, COGS, WHEEL)["total"]["low_share"] == 0

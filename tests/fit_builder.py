@@ -106,14 +106,21 @@ def ride_rows(
 
 
 def add_hills(rows: list[dict]) -> list[dict]:
-    """120m를 오르내리는 언덕을 넣고, 경사에 맞춰 속도와 기어를 바꾼다."""
+    """120m를 오르내리는 언덕을 넣고, 경사에 맞춰 속도와 기어를 바꾼다.
+
+    오르막은 가벼운 기어를 두고 무겁게 밟고, 갈수록 느려진다. 총평에 고칠 점이 나오게 하려는 것이다.
+    """
     ratios = [ring / cog for ring in (50, 34) for cog in (11, 13, 15, 17, 19, 21, 24, 27, 30)]
     distance = 0.0
-    for row in rows:
-        speed = 8 - 4 * math.sin(distance / 1000)  # 경사는 최대 6%
+    for i, row in enumerate(rows):
+        slope = math.sin(distance / 1000)  # 경사는 최대 6%
+        tired = i / len(rows)
+        speed = 8 - (4 + tired) * slope
+        target = 60 - 8 * tired if slope > 0.3 else 82
+        row["power"] = round(row["power"] * (1.15 - 0.3 * tired))
         row.update(distance=distance, speed=speed, altitude=110 - 60 * math.cos(distance / 1000))
         if row["cadence"]:
-            ratio = min(ratios, key=lambda r: abs(speed / 2.105 / r * 60 - 82))
+            ratio = min(ratios, key=lambda r: abs(speed / 2.105 / r * 60 - target))
             row["cadence"] = round(speed / 2.105 / ratio * 60)
         distance += speed
     return rows
@@ -127,7 +134,7 @@ def main(folder: str) -> None:
         "right_balance", "left_smoothness", "right_smoothness",
     )
     rows = add_hills(ride_rows(3 * 3600, everything, pause=(3600, 900)))
-    full = build_fit(rows, ascent=310, calories=1200, ftp=170, weight=67)
+    full = build_fit(rows, ascent=310, calories=1200, ftp=210, weight=67)
     samples = {
         "full.fit": full,
         "no_power.fit": build_fit(ride_rows(3600, sensors=("heart_rate", "cadence"))),

@@ -32,9 +32,7 @@ def assign_gears(
     gears = [(ring, cog) for ring in sorted(rings, reverse=True) for cog in sorted(cogs)]
     ratios = np.array([ring / cog for ring, cog in gears])
 
-    turning = (track["cadence"] >= 30) & (track["speed"] >= 1.2) & (track["weight"] > 0)
-    if track["power"].notna().any():
-        turning &= track["power"] >= 30
+    turning = _turning(track)
     used = track[turning]
     result = pd.Series([None] * len(track), index=track.index, dtype=object)
     if used.empty:
@@ -46,6 +44,12 @@ def assign_gears(
         if ok:
             result.at[row] = gears[gear]
     return result
+
+
+def _turning(track: pd.DataFrame) -> pd.Series:
+    """기어비를 믿을 수 있을 만큼 페달을 돌린 기록."""
+    turning = (track["cadence"] >= 30) & (track["speed"] >= 1.2) & (track["weight"] > 0)
+    return turning & (track["power"] >= 30) if track["power"].notna().any() else turning
 
 
 def gear_usage(track: pd.DataFrame, gears: pd.Series) -> list[dict]:
@@ -60,3 +64,84 @@ def gear_usage(track: pd.DataFrame, gears: pd.Series) -> list[dict]:
         for gear, s in seconds.items()
     ]
     return sorted(rows, key=lambda row: row["ratio"])
+
+
+LOW_CADENCE = 60  # rpm. 오르막에서 이보다 느리면 무겁게 밟는 것으로 본다.
+TARGET_CADENCE = 75  # rpm. 추천 기어를 고를 때 목표로 하는 오르막 케이던스
+LOW_SHARE = 0.2  # 그런 시간이 이 비율보다 적으면 케이던스를 유지한 것으로 본다
+
+
+def diagnose(
+    track: pd.DataFrame, climbs: list[dict], rings: list[int], cogs: list[int],
+    circumference: float, new_cog: int | None = None,
+) -> dict | None:
+    """오르막에서 케이던스가 낮았던 이유가 기어 부족인지 가려낸다. 볼 기록이 없으면 None.
+
+    - climbs: 오르막마다 _climb_gears()의 값. 페달을 돌린 기록이 없으면 None
+    - total: 오르막 전체를 합친 값
+    - lowest: 가장 가벼운 기어 (체인링, 스프라켓)
+    - lowest_used: 그 기어를 쓴 적이 있는지. 없으면 실제로 달려 있는지 확신할 수 없다
+    - input_wrong: 입력한 기어로는 나올 수 없는 가벼운 기어비가 많은지
+    """
+    turning = _turning(track)
+    ratio = track["speed"] / (track["cadence"].where(turning) / 60) / circumference
+    lowest = (min(rings), max(cogs))
+
+    def look(rows: pd.Index) -> dict | None:
+        rows = rows[turning.loc[rows]]
+        return _climb_gears(track.loc[rows], ratio.loc[rows], lowest, cogs, new_cog) if len(rows) else None
+
+    parts = [track.index[c["first"] : c["last"] + 1] for c in climbs]
+    uphill = pd.Index([row for part in parts for row in part])
+    total = look(uphill) if len(uphill) else None
+    if total is None:
+        return None
+    in_lowest = (ratio / (lowest[0] / lowest[1]) - 1).abs() < TOLERANCE
+    return {
+        "climbs": [look(part) for part in parts],
+        "total": total,
+        "lowest": lowest,
+        "lowest_used": float(track.loc[in_lowest, "weight"].sum()) >= 30,
+        "input_wrong": total["too_light"] > 0.1,
+    }
+
+
+def _climb_gears(
+    rows: pd.DataFrame, ratio: pd.Series, lowest: tuple, cogs: list[int], new_cog: int | None
+) -> dict:
+    """verdict는 유지(케이던스가 충분), 부족(가장 가벼운 기어로도 느림), 남음(더 가벼운 기어가 있었음).
+
+    advised는 케이던스가 낮았던 시간에 같은 속도로 75rpm에 가장 가까워지는 기어(작은 체인링 기준),
+    cadence_advised와 cadence_new는 그 기어나 new_cog를 썼을 때의 케이던스다.
+    이미 그보다 가벼운 기어였다면 그대로 둔다.
+    """
+    weight, cadence = rows["weight"], rows["cadence"]
+    easiest = lowest[0] / lowest[1]
+    low = cadence < LOW_CADENCE
+    low_seconds = weight[low].sum()
+    share = float(low_seconds / weight.sum())
+    at_lowest = low & (ratio <= easiest * (1 + TOLERANCE))
+    at_lowest_share = float(weight[at_lowest].sum() / low_seconds) if low_seconds else 0.0
+    if share < LOW_SHARE:
+        verdict = "유지"
+    else:
+        verdict = "부족" if at_lowest_share >= 0.5 else "남음"
+
+    def shifted(target: float) -> float | None:
+        if not low_seconds:
+            return None
+        new = cadence[low] * (ratio[low] / target).clip(lower=1)
+        return float((new * weight[low]).sum() / low_seconds)
+
+    options = {cog: shifted(lowest[0] / cog) for cog in cogs}
+    best = min(reversed(cogs), key=lambda cog: abs(options[cog] - TARGET_CADENCE)) if low_seconds else None
+    return {
+        "verdict": verdict,
+        "low_share": share,
+        "at_lowest_share": at_lowest_share,
+        "low_cadence": shifted(np.inf),
+        "advised": (lowest[0], best) if best else None,
+        "cadence_advised": options.get(best),
+        "cadence_new": shifted(lowest[0] / new_cog) if new_cog else None,
+        "too_light": float(weight[ratio < easiest * (1 - TOLERANCE)].sum() / weight.sum()),
+    }

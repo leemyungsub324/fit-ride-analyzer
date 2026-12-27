@@ -4,7 +4,16 @@ import streamlit as st
 import charts
 from ride.climbs import course, find_climbs
 from ride.assessment import FAIR, GOOD, POOR, assess, highlights
-from ride.gears import CASSETTES, LOW_CADENCE, assign_gears, diagnose, gear_usage, parse_teeth
+from ride.gears import (
+    CASSETTES,
+    LOW_CADENCE,
+    TIRE_WIDTHS,
+    assign_gears,
+    diagnose,
+    gear_usage,
+    parse_teeth,
+    wheel_circumference,
+)
 from ride.intensity import (
     HEART_RATE_ZONES,
     POWER_ZONES,
@@ -277,9 +286,9 @@ def show_pacing(parts: list[dict] | None, drift: float | None) -> None:
     st.caption("코스, 바람, 기온의 영향도 받으므로 비슷한 코스끼리 비교할 때 가장 정확합니다.")
 
 
-def ask_gears() -> dict | None:
-    """기어 입력값. 톱니 수를 잘못 적었으면 None."""
-    ring_box, cog_box, new_box, wheel_box = st.columns(4)
+def ask_bike() -> tuple[dict | None, float]:
+    """기어 입력값과 크랭크 길이 (m). 톱니 수나 타이어를 잘못 적었으면 기어 입력값은 None."""
+    ring_box, cog_box, new_box, wheel_box, crank_box = st.columns(5)
     rings = parse_teeth(ring_box.text_input("체인링", "50-34"))
     choice = cog_box.selectbox(
         "스프라켓", list(CASSETTES), index=list(CASSETTES).index("11-30 (11단)"),
@@ -290,16 +299,25 @@ def ask_gears() -> dict | None:
         "바꿔 볼 가장 큰 스프라켓 (T)", min_value=20, max_value=60, value=34,
         help="지금 것보다 크면, 바꿨을 때 오르막 케이던스가 얼마나 오르는지 계산합니다.",
     )
-    wheel = wheel_box.number_input(
-        "바퀴 둘레 (mm)", min_value=1000, max_value=3000, value=2105, step=5, help="700×25c는 약 2105mm입니다."
-    )
+    tires = [f"700×{width}c" for width in TIRE_WIDTHS]
+    wheel = wheel_circumference(wheel_box.selectbox(
+        "타이어", tires, index=tires.index("700×28c"), accept_new_options=True,
+        help="목록에 없으면 바퀴 둘레를 mm로 적어주세요. 예: 2143",
+    ) or "")
+    crank = crank_box.number_input(
+        "크랭크 길이 (mm)", min_value=140.0, max_value=190.0, value=170.0, step=2.5, format="%.1f",
+        help="크랭크 암에 적혀 있습니다. 페달을 민 힘을 계산할 때 씁니다.",
+    ) / 1000
     if not rings or len(cogs) < 5:
         st.warning("체인링과 스프라켓의 톱니 수를 확인해 주세요. 스프라켓은 11-12-13처럼 모두 적어야 합니다.")
-        return None
+        return None, crank
+    if wheel is None:
+        st.warning("타이어를 700×30c처럼 적거나 바퀴 둘레를 2143처럼 mm로 적어주세요.")
+        return None, crank
     return {
-        "rings": rings, "cogs": cogs, "circumference": wheel / 1000,
+        "rings": rings, "cogs": cogs, "circumference": wheel,
         "new_cog": new_cog if new_cog > max(cogs) else None,
-    }
+    }, crank
 
 
 LEVEL_ICONS = {GOOD: "🟢", FAIR: "🟡", POOR: "🔴"}
@@ -423,13 +441,14 @@ def show_gears(track: pd.DataFrame, climbs: list[dict], bike: dict | None, gear:
     )
 
 
-def show_pedaling(found: dict | None, sides: dict | None) -> None:
+def show_pedaling(found: dict | None, sides: dict | None, crank: float) -> None:
     st.subheader("페달링 스타일")
     if found is None:
         st.info("파워와 케이던스 기록이 모두 10분 이상 있어야 페달링을 분석합니다.")
         return
     tiles = [
         ("평균 토크 (Nm)", text(found["torque"])),
+        ("페달을 민 힘 (kg)", text(found["torque"] / crank / 9.81, "", 1)),
         ("무겁게 밟은 시간", f"{found['heavy']:.0%}"),
         ("가볍게 돌린 시간", f"{found['light']:.0%}"),
         ("페달을 멈춘 시간", f"{found['coasting']:.0%}"),
@@ -451,7 +470,8 @@ def show_pedaling(found: dict | None, sides: dict | None) -> None:
         width="stretch",
     )
     st.caption(
-        "괄호 안은 그 케이던스에서의 평균 토크입니다. 무겁게 밟은 시간은 70rpm 미만이면서 "
+        "페달을 민 힘은 토크를 크랭크 길이로 나눈 값으로, 한 바퀴 동안 두 발이 크랭크를 돌리는 방향으로 준 힘의 평균입니다. "
+        "실제로 페달을 가장 세게 누르는 순간의 힘은 이보다 큽니다. 괄호 안은 그 케이던스에서의 평균 토크입니다. 무겁게 밟은 시간은 70rpm 미만이면서 "
         "FTP의 75%를 70rpm으로 낼 때보다 토크가 큰 시간이고, 가볍게 돌린 시간은 85rpm 이상입니다. "
         "FTP를 믿기 어려우면 평균 파워를 기준으로 합니다."
     )
@@ -565,7 +585,7 @@ with body:
     with zone_tab:
         show_zones(track, ftp, max_heart_rate)
     with analysis_tab:
-        bike = ask_gears()
+        bike, crank = ask_bike()
         ftp_low = bool(ftp) and ftp_too_low(track, ftp)
         trusted_ftp = None if ftp_low else ftp
         parts = halves(track)
@@ -577,7 +597,7 @@ with body:
         show_assessment(assess(gear, pedaling, sides, pacing, parts, drift, ftp_low, new_cog), ftp_low)
         show_climbs(track, climbs, weight)
         show_gears(track, climbs, bike, gear)
-        show_pedaling(pedaling, sides)
+        show_pedaling(pedaling, sides, crank)
         show_climb_pacing(pacing, trusted_ftp)
         show_pacing(parts, drift)
         show_course(track, climbs, long_stops)

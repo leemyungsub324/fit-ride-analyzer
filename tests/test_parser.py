@@ -6,7 +6,7 @@ from tests.fit_builder import START, build_fit, ride_rows
 COLUMNS = [
     "timestamp", "elapsed_s", "power", "heart_rate", "cadence", "speed", "altitude", "distance",
     "latitude", "longitude", "grade", "temperature", "left_smoothness", "right_smoothness",
-    "right_balance",
+    "stance_time", "vertical_oscillation", "step_length", "right_balance",
 ]
 
 

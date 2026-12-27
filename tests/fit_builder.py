@@ -25,6 +25,10 @@ FIELDS = {
     "right_balance": (30, 0x02, "B", 0xFF, lambda v: 0x80 | int(v)),
     "left_smoothness": (45, 0x02, "B", 0xFF, lambda v: round(v * 2)),
     "right_smoothness": (46, 0x02, "B", 0xFF, lambda v: round(v * 2)),
+    "stance_time": (41, 0x84, "H", 0xFFFF, lambda v: round(v * 10)),  # ms
+    "vertical_oscillation": (39, 0x84, "H", 0xFFFF, lambda v: round(v * 10)),  # mm
+    "step_length": (85, 0x84, "H", 0xFFFF, lambda v: round(v * 10)),  # mm
+    "fractional_cadence": (53, 0x02, "B", 0xFF, lambda v: round(v * 128)),
     "longitude": (1, 0x85, "i", 0x7FFFFFFF, lambda v: round(v * 2**31 / 180)),
 }
 
@@ -43,10 +47,11 @@ def _definition(local: int, message: int, fields: list[tuple[int, int, int]]) ->
     return head + b"".join(struct.pack("BBB", *field) for field in fields)
 
 
-def build_fit(rows: list[dict], ascent=None, calories=None, ftp=None, weight=None) -> bytes:
+def build_fit(rows: list[dict], ascent=None, calories=None, ftp=None, weight=None, sport=2) -> bytes:
     """rows의 키가 곧 record 필드가 된다. 값이 None이면 결측값으로 저장한다.
 
     ascent나 calories를 주면 기기가 계산한 값처럼 session에, ftp와 weight는 라이더 설정에 저장한다.
+    sport는 FIT 종목 번호다 (1: 러닝, 2: 사이클링). None이면 적지 않는다.
     """
     body = _definition(0, 0, [(0, 1, 0x00)]) + struct.pack("<BB", 0, 4)  # file_id: activity
     if ftp is not None:
@@ -64,6 +69,8 @@ def build_fit(rows: list[dict], ascent=None, calories=None, ftp=None, weight=Non
         totals = [0xFFFF if v is None else v for v in (ascent, calories)]
         body += _definition(2, 18, [(22, 2, 0x84), (11, 2, 0x84)])
         body += struct.pack("<BHH", 2, *totals)
+    if sport is not None:
+        body += _definition(5, 12, [(0, 1, 0x00)]) + struct.pack("<BB", 5, sport)
     header = struct.pack("<BBHI4s", 14, 0x20, 2195, len(body), b".FIT")
     header += struct.pack("<H", _crc(header))
     return header + body + struct.pack("<H", _crc(header + body))
@@ -126,6 +133,32 @@ def add_hills(rows: list[dict]) -> list[dict]:
     return rows
 
 
+def run_rows(seconds: int, sensors=("heart_rate", "cadence", "form"), tired=0.1) -> list[dict]:
+    """1초 간격 러닝. 후반으로 갈수록 tired 비율만큼 느려지고 자세가 무너진다."""
+    rows = []
+    distance = 0.0
+    for t in range(seconds):
+        fade = tired * t / seconds
+        speed = (3.1 - 0.5 * math.sin(distance / 300)) * (1 - fade)
+        steps = 176 * (1 - fade * 0.7)  # 두 발 기준
+        row = {
+            "timestamp": START + t, "distance": distance, "speed": speed,
+            "altitude": 60 - 15 * math.cos(distance / 300),
+            "latitude": 0.02 * math.sin(distance / 3000), "longitude": 0.02 * math.cos(distance / 3000),
+        }
+        if "heart_rate" in sensors:
+            row["heart_rate"] = 145 + 15 * t / seconds
+        if "cadence" in sensors:
+            row["cadence"], row["fractional_cadence"] = divmod(round(steps) / 2, 1)
+        if "form" in sensors:
+            row["stance_time"] = 240 * (1 + fade)
+            row["vertical_oscillation"] = 85.0
+            row["step_length"] = speed / steps * 60 * 1000
+        rows.append(row)
+        distance += speed
+    return rows
+
+
 def main(folder: str) -> None:
     out = Path(folder)
     out.mkdir(parents=True, exist_ok=True)
@@ -137,6 +170,8 @@ def main(folder: str) -> None:
     full = build_fit(rows, ascent=310, calories=1200, ftp=210, weight=67)
     samples = {
         "full.fit": full,
+        "run.fit": build_fit(run_rows(4200), ascent=390, calories=850, weight=62, sport=1),
+        "run_basic.fit": build_fit(run_rows(1800, sensors=()), sport=1),
         "no_power.fit": build_fit(ride_rows(3600, sensors=("heart_rate", "cadence"))),
         "no_sensors.fit": build_fit(ride_rows(3600, sensors=())),
         "truncated.fit": full[: len(full) // 2],

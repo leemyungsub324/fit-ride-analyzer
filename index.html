@@ -8,7 +8,7 @@
       http-equiv="Content-Security-Policy"
       content="connect-src 'self' blob: data: https://cdn.jsdelivr.net https://pypi.org https://files.pythonhosted.org"
     />
-    <title>라이딩 분석</title>
+    <title>라이딩·러닝 분석</title>
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
     <link
       rel="stylesheet"
@@ -50,16 +50,16 @@
   <body>
     <div id="splash">
       <main>
-        <h1>라이딩 분석</h1>
-        <p>.fit 파일로 파워, 심박, 업힐, 기어, 페달링을 분석합니다.</p>
+        <h1>라이딩·러닝 분석</h1>
+        <p>.fit 파일로 라이딩의 파워, 기어, 페달링과 러닝의 페이스, 주법을 분석합니다.</p>
         <progress id="splash-bar" max="100" value="5" aria-labelledby="splash-step"></progress>
         <p id="splash-step" role="status">파이썬을 내려받는 중 (1/3)</p>
         <p class="quiet">처음에는 내려받을 것이 많아 시간이 걸립니다. 다음부터는 더 빨리 열립니다.</p>
         <h2>사용 방법</h2>
         <ol>
-          <li>라이딩의 원본 .fit 파일을 준비합니다. Garmin Connect와 Strava 웹사이트에서는 활동 메뉴의 Export Original로 받습니다. 압축 파일이면 풀어주세요.</li>
+          <li>라이딩이나 러닝의 원본 .fit 파일을 준비합니다. Garmin Connect와 Strava 웹사이트에서는 활동 메뉴의 Export Original로 받습니다. 압축 파일이면 풀어주세요.</li>
           <li>화면이 열리면 .fit 파일을 올립니다.</li>
-          <li>FTP와 체중을 확인하고, 분석 탭에서 체인링과 스프라켓을 내 자전거에 맞게 고칩니다.</li>
+          <li>라이딩은 FTP와 체중, 분석 탭의 기어와 타이어를 확인합니다. 러닝은 역치 페이스를 적습니다.</li>
         </ol>
         <h2>내 파일은 어디로 가나요?</h2>
         <p>이 브라우저 안에서만 분석합니다. 저장하거나 전송하지 않습니다.</p>
@@ -73,6 +73,8 @@
       const files = [
         "app.py",
         "charts.py",
+        "run_view.py",
+        "views.py",
         "ride/__init__.py",
         "ride/assessment.py",
         "ride/climbs.py",
@@ -81,6 +83,7 @@
         "ride/pacing.py",
         "ride/parser.py",
         "ride/pedaling.py",
+        "ride/running.py",
         "ride/series.py",
         "ride/summary.py",
         "ride/track.py",

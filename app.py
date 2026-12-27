@@ -410,37 +410,43 @@ st.set_page_config(page_title="라이딩 분석", page_icon="🚴", layout="wide
 st.title("라이딩 분석")
 st.caption("파일은 이 브라우저 안에서만 분석하며, 저장하거나 전송하지 않습니다.")
 
-uploaded = st.file_uploader(".fit 파일을 올려주세요", type="fit")
-if uploaded is None:
-    st.stop()
+# 파일을 올리기 전이나 오류가 났을 때도 보이도록 하단 표시를 먼저 그린다
+body = st.container()
+st.divider()
+st.caption("© 2026 이명섭 · [GitHub](https://github.com/leemyungsub324/fit-ride-analyzer)")
 
-try:
-    ride, track = load_ride(uploaded.getvalue())
-except FitFileError as error:
-    st.error(str(error))
-    st.stop()
+with body:
+    uploaded = st.file_uploader(".fit 파일을 올려주세요", type="fit")
+    if uploaded is None:
+        st.stop()
 
-if ride.truncated:
-    st.warning("파일 뒷부분이 손상되어 읽을 수 있는 앞부분만 표시합니다.")
+    try:
+        ride, track = load_ride(uploaded.getvalue())
+    except FitFileError as error:
+        st.error(str(error))
+        st.stop()
 
-ftp, weight, max_heart_rate = ask_rider(ride, track)
-summary = summarize(track, ride.device_totals)
-long_stops = stops(track)
-climbs = find_climbs(track)
+    if ride.truncated:
+        st.warning("파일 뒷부분이 손상되어 읽을 수 있는 앞부분만 표시합니다.")
 
-summary_tab, graph_tab, zone_tab, analysis_tab = st.tabs(["요약", "그래프", "존", "분석"])
-with summary_tab:
-    show_tiles(summary, intensity(track, ftp, weight))
-    show_route(track, long_stops)
-    show_ranges(track)
-    show_laps(track)
-    show_best_power(track, weight)
-with graph_tab:
-    show_graphs(track, summary, long_stops)
-with zone_tab:
-    show_zones(track, ftp, max_heart_rate)
-with analysis_tab:
-    show_pacing(track)
-    show_climbs(track, climbs, weight)
-    show_gears(track, climbs)
-    show_course(track, climbs, long_stops)
+    ftp, weight, max_heart_rate = ask_rider(ride, track)
+    summary = summarize(track, ride.device_totals)
+    long_stops = stops(track)
+    climbs = find_climbs(track)
+
+    summary_tab, graph_tab, zone_tab, analysis_tab = st.tabs(["요약", "그래프", "존", "분석"])
+    with summary_tab:
+        show_tiles(summary, intensity(track, ftp, weight))
+        show_route(track, long_stops)
+        show_ranges(track)
+        show_laps(track)
+        show_best_power(track, weight)
+    with graph_tab:
+        show_graphs(track, summary, long_stops)
+    with zone_tab:
+        show_zones(track, ftp, max_heart_rate)
+    with analysis_tab:
+        show_pacing(track)
+        show_climbs(track, climbs, weight)
+        show_gears(track, climbs)
+        show_course(track, climbs, long_stops)

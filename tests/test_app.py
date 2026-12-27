@@ -139,3 +139,10 @@ def test_single_record_file():
 
 def test_broken_file_shows_an_error():
     assert len(run_with(b"not a fit file").error) == 1
+
+
+@pytest.mark.parametrize("data", [None, b"not a fit file", build_fit(ride_rows(60))])
+def test_credit_is_always_at_the_bottom(data):
+    app = run_with(data) if data else AppTest.from_file(APP).run()
+    assert not app.exception
+    assert app.caption[-1].value.startswith("© 2026 이명섭")

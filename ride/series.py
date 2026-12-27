@@ -31,3 +31,22 @@ def chart_series(records: pd.DataFrame, column: str, max_points: int = 1500) -> 
         .sort_values("elapsed_s")
         .reset_index(drop=True)
     )
+
+
+def route_points(track: pd.DataFrame, max_points: int = 1500) -> pd.DataFrame:
+    """지도와 고도 프로필에 그릴 점. 위치는 구간의 첫 값, 나머지는 구간 평균이다."""
+    width = max(1, math.ceil(track["elapsed_s"].iloc[-1] / max_points))
+    return (
+        track.groupby(track["elapsed_s"] // width)
+        .agg(
+            elapsed_s=("elapsed_s", "first"),
+            distance=("distance", "first"),
+            latitude=("latitude", "first"),
+            longitude=("longitude", "first"),
+            speed=("speed", "mean"),
+            power=("power", "mean"),
+            heart_rate=("heart_rate", "mean"),
+            altitude=("altitude", "mean"),
+        )
+        .reset_index(drop=True)
+    )

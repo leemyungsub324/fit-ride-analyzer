@@ -5,6 +5,7 @@ from tests.fit_builder import START, build_fit, ride_rows
 
 COLUMNS = [
     "timestamp", "elapsed_s", "power", "heart_rate", "cadence", "speed", "altitude", "distance",
+    "latitude", "longitude",
 ]
 
 
@@ -12,6 +13,7 @@ def test_reads_all_sensor_values():
     row = {
         "timestamp": START, "power": 210, "heart_rate": 151, "cadence": 88,
         "speed": 8.5, "altitude": 123.4, "distance": 1234.56,
+        "latitude": 0.0123, "longitude": -0.0456,
     }
     ride = parse_fit(build_fit([row]))
     record = ride.records.iloc[0]
@@ -19,7 +21,15 @@ def test_reads_all_sensor_values():
     assert record["timestamp"].isoformat() == "2024-11-08T11:33:20+00:00"
     for name in ("power", "heart_rate", "cadence", "speed", "altitude", "distance"):
         assert record[name] == pytest.approx(row[name])
+    assert record["latitude"] == pytest.approx(0.0123, abs=1e-6)
+    assert record["longitude"] == pytest.approx(-0.0456, abs=1e-6)
     assert not ride.truncated
+
+
+def test_reads_device_totals_only_when_present():
+    rows = ride_rows(5)
+    assert parse_fit(build_fit(rows)).device_totals == {}
+    assert parse_fit(build_fit(rows, ascent=611)).device_totals == {"total_ascent": 611}
 
 
 @pytest.mark.parametrize(

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- 업로드한 파일이 밖으로 나가지 않도록, 앱 실행에 필요한 패키지 서버 외의 연결을 막는다. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="connect-src 'self' blob: data: https://cdn.jsdelivr.net https://pypi.org https://files.pythonhosted.org"
+    />
+    <title>라이딩 분석</title>
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/@stlite/browser@1.16.0/build/stlite.css"
+    />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      import { mount } from "https://cdn.jsdelivr.net/npm/@stlite/browser@1.16.0/build/stlite.js";
+
+      // 파이썬 파일을 새로 만들면 여기에도 추가한다 (tests/test_index_html.py가 확인).
+      const files = ["app.py", "ride/__init__.py", "ride/parser.py", "ride/series.py"];
+
+      mount(
+        {
+          entrypoint: "app.py",
+          files: Object.fromEntries(files.map((path) => [path, { url: `./${path}` }])),
+          requirements: ["fitdecode==0.11.0"],
+          streamlitConfig: {
+            "browser.gatherUsageStats": false,
+            "client.toolbarMode": "viewer",
+          },
+        },
+        document.getElementById("root"),
+      );
+    </script>
+  </body>
+</html>

@@ -5,7 +5,7 @@ from ride.series import chart_series
 
 
 def records(times, values):
-    return pd.DataFrame({"elapsed_s": [float(t) for t in times], "power": values})
+    return pd.DataFrame({"elapsed_s": [float(t) for t in times], "distance": 0.0, "power": values})
 
 
 def test_short_ride_is_unchanged():

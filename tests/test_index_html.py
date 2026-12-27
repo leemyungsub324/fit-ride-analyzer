@@ -27,3 +27,9 @@ def test_connections_are_limited_to_package_servers():
         "https://pypi.org",
         "https://files.pythonhosted.org",
     }
+
+
+def test_loading_screen_can_always_be_hidden():
+    # 앱의 첫 화면과 오류 화면에 있는 요소를 기다린다. 이름이 바뀌면 로딩 화면이 남는다
+    assert "[data-testid=stFileUploader]" in HTML
+    assert 'addEventListener("loadError", hide)' in HTML

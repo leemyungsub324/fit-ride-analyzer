@@ -1,0 +1,9 @@
+# 라이딩 파일에는 GPS 위치가 들어 있으므로 절대 올리지 않는다
+*.[fF][iI][tT]
+*.[fF][iI][tT].gz
+*.[gG][pP][xX]
+*.[tT][cC][xX]
+
+.venv/
+__pycache__/
+.pytest_cache/

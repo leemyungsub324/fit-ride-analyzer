@@ -2,6 +2,8 @@ import pandas as pd
 import streamlit as st
 
 import charts
+from ride.climbs import course, find_climbs
+from ride.gears import CASSETTES, assign_gears, gear_usage, parse_teeth
 from ride.intensity import (
     HEART_RATE_ZONES,
     POWER_ZONES,
@@ -10,6 +12,7 @@ from ride.intensity import (
     per_second,
     zones,
 )
+from ride.pacing import decoupling, halves
 from ride.parser import FitFileError, Ride, parse_fit
 from ride.summary import laps, stops, summarize, value_range
 from ride.track import build_track
@@ -230,6 +233,179 @@ def show_zones(track: pd.DataFrame, ftp: int | None, max_heart_rate: int | None)
             )
 
 
+def show_pacing(track: pd.DataFrame) -> None:
+    st.subheader("전반과 후반")
+    parts = halves(track)
+    if parts is None:
+        st.info("이동 시간이 20분보다 짧아 전반과 후반을 비교하지 않습니다.")
+        return
+    before, after = parts
+    rows = []
+    for name, key, digits, scale in (
+        ("평균 파워 (W)", "avg_power", 0, 1),
+        ("NP (W)", "np", 0, 1),
+        ("평균 심박 (bpm)", "avg_heart_rate", 0, 1),
+        ("파워 ÷ 심박 (W/bpm)", "power_per_beat", 2, 1),
+        ("평균 속도 (km/h)", "avg_speed", 1, 3.6),
+        ("케이던스 (rpm)", "avg_cadence", 0, 1),
+        ("상승 (m)", "ascent", 0, 1),
+    ):
+        a, b = before[key], after[key]
+        rows.append(
+            {
+                "": name,
+                "전반": text(a, "", digits, scale),
+                "후반": text(b, "", digits, scale),
+                "변화": f"{(b / a - 1) * 100:+.0f}%" if a and b is not None else "–",
+            }
+        )
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+    split = "" if before["distance"] is None else f" 나뉜 지점은 {before['end'] / 1000:.1f}km입니다."
+    st.caption(f"정차를 뺀 이동 시간을 반으로 나눴습니다.{split}")
+
+    drift = decoupling(parts)
+    if drift is None:
+        st.info("파워와 심박 기록이 모두 있어야 디커플링을 계산합니다.")
+        return
+    st.metric("파워-심박 디커플링", f"{drift:.1f}%", border=True, width=220)
+    if drift > 5:
+        st.write("후반에 같은 심박으로 낸 파워가 5% 넘게 줄었습니다. 초반 강도가 높았거나 지구력이 부족했을 때 나타납니다.")
+    elif drift >= -5:
+        st.write("같은 심박으로 낸 파워가 전반과 후반에 5% 안에서 유지됐습니다. 지구력에 맞는 페이스로 봅니다.")
+    else:
+        st.write("후반에 같은 심박으로 더 높은 파워를 냈습니다. 전반에 몸이 덜 풀렸거나 코스가 달랐을 수 있습니다.")
+    st.caption("코스, 바람, 기온의 영향도 받으므로 비슷한 코스끼리 비교할 때 가장 정확합니다.")
+
+
+def ask_gears() -> tuple[list[int], list[int], float]:
+    ring_box, cog_box, wheel_box = st.columns(3)
+    rings = parse_teeth(ring_box.text_input("체인링", "50-34"))
+    choice = cog_box.selectbox(
+        "스프라켓", list(CASSETTES), index=list(CASSETTES).index("11-30 (11단)"),
+        accept_new_options=True, help="목록에 없으면 톱니 수를 모두 적어주세요. 예: 11-12-13-14-16-18-20-22-25-28-32",
+    )
+    cogs = CASSETTES.get(choice) or parse_teeth(choice or "")
+    wheel = wheel_box.number_input(
+        "바퀴 둘레 (mm)", min_value=1000, max_value=3000, value=2105, step=5, help="700×25c는 약 2105mm입니다."
+    )
+    return rings, cogs, wheel / 1000
+
+
+def show_climbs(track: pd.DataFrame, climbs: list[dict], weight: float | None) -> None:
+    st.subheader("업힐")
+    if not has(track, "altitude") or not has(track, "distance"):
+        st.info("고도와 거리 기록이 모두 있어야 업힐을 찾을 수 있습니다.")
+        return
+    if not climbs:
+        st.info("평균 경사 2% 이상으로 25m 넘게 오르는 구간이 없습니다.")
+        return
+    st.altair_chart(
+        charts.metric_chart(track, "altitude", "고도", "m", charts.BLUE, True, zero=False, climbs=climbs),
+        width="stretch",
+    )
+    rows = [
+        {
+            "": number,
+            "구간 (km)": f"{c['start'] / 1000:.1f} – {c['end'] / 1000:.1f}",
+            "높이 (m)": text(c["height"]),
+            "평균 경사 (%)": text(c["grade"], "", 1),
+            "최대 경사 (%)": text(c["max_grade"], "", 1),
+            "시간": charts.clock(c["moving_time"]),
+            "속도 (km/h)": text(c["avg_speed"], "", 1, 3.6),
+            "파워 (W)": text(c["avg_power"]),
+            "W/kg": text(c["avg_power"] / weight if c["avg_power"] and weight else None, "", 2),
+            "심박": text(c["avg_heart_rate"]),
+            "케이던스": text(c["avg_cadence"]),
+            "VAM (m/h)": text(c["vam"]),
+        }
+        for number, c in enumerate(climbs, 1)
+    ]
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", height="content")
+    st.caption(
+        "평균 경사 2% 이상으로 25m 넘게 오른 구간입니다. 시간은 정차를 뺐고, 최대 경사는 200m 평균입니다. "
+        "VAM은 한 시간 동안 오르는 높이로 환산한 속도입니다."
+    )
+
+
+def show_gears(track: pd.DataFrame, climbs: list[dict]) -> None:
+    st.subheader("업힐 기어")
+    if not climbs:
+        st.info("업힐이 없어 기어를 분석하지 않습니다.")
+        return
+    if not has(track, "cadence") or not has(track, "speed"):
+        st.info("케이던스와 속도 기록이 모두 있어야 기어를 추정할 수 있습니다.")
+        return
+    rings, cogs, wheel = ask_gears()
+    if not rings or len(cogs) < 5:
+        st.warning("체인링과 스프라켓의 톱니 수를 확인해 주세요. 스프라켓은 11-12-13처럼 모두 적어야 합니다.")
+        return
+    gears = assign_gears(track, rings, cogs, wheel)
+    lowest = (min(rings), max(cogs))
+
+    def share_of_lowest(usage: list[dict]) -> float:
+        return sum(row["share"] for row in usage if row["gear"] == lowest)
+
+    rows, uphill = [], pd.Series(False, index=track.index)
+    for number, climb in enumerate(climbs, 1):
+        part = slice(climb["first"], climb["last"] + 1)
+        uphill.iloc[part] = True
+        usage = gear_usage(track.iloc[part], gears.iloc[part])
+        main = max(usage, key=lambda row: row["share"], default=None)
+        rows.append(
+            {
+                "": number,
+                "평균 경사 (%)": text(climb["grade"], "", 1),
+                "케이던스": text(climb["avg_cadence"]),
+                "많이 쓴 기어": "–" if main is None else f"{main['gear'][0]}×{main['gear'][1]}",
+                f"최저단 {lowest[0]}×{lowest[1]} 비율": f"{share_of_lowest(usage):.0%}" if usage else "–",
+            }
+        )
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", height="content")
+
+    usage = gear_usage(track[uphill], gears[uphill])
+    if usage:
+        bars = [
+            {**row, "name": f"{row['gear'][0]}×{row['gear'][1]}", "range": f"({row['ratio']:.2f})"}
+            for row in usage if row["share"] >= 0.01
+        ]
+        st.altair_chart(charts.zone_chart(bars, charts.GREEN), width="stretch")
+    st.caption(
+        "속도와 케이던스로 추정한 값입니다. 50×19와 34×13처럼 기어비가 비슷한 조합은 서로 섞일 수 있습니다. "
+        "업힐 전체에서 1% 미만으로 쓴 기어는 뺐습니다."
+    )
+
+
+def show_course(track: pd.DataFrame, climbs: list[dict], long_stops: pd.DataFrame) -> None:
+    parts = course(track, climbs, long_stops)
+    if not parts:
+        return
+    st.subheader("코스를 따라서")
+    rows = []
+    number = 0
+    for part in parts:
+        kind = part["kind"]
+        if kind == "오르막":
+            number += 1
+            kind = f"오르막 {number}"
+        stopped = part["kind"] == "정차"
+        height = part.get("height")
+        rows.append(
+            {
+                "구간": kind,
+                "위치 (km)": f"{part['start'] / 1000:.1f}"
+                + ("" if stopped else f" – {part['end'] / 1000:.1f}"),
+                "시간": charts.clock(part["elapsed_time"] if stopped else part["moving_time"]),
+                "높이 (m)": "–" if height is None else f"{height:+.0f}",
+                "속도 (km/h)": text(part.get("avg_speed"), "", 1, 3.6),
+                "파워 (W)": text(part.get("avg_power")),
+                "심박": text(part.get("avg_heart_rate")),
+                "케이던스": text(part.get("avg_cadence")),
+            }
+        )
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", height="content")
+    st.caption("내리막은 40m 이상 내려간 구간, 정차는 1분 30초 이상 멈춘 곳만 적습니다.")
+
+
 st.set_page_config(page_title="라이딩 분석", page_icon="🚴", layout="wide")
 st.title("라이딩 분석")
 st.caption("파일은 이 브라우저 안에서만 분석하며, 저장하거나 전송하지 않습니다.")
@@ -250,8 +426,9 @@ if ride.truncated:
 ftp, weight, max_heart_rate = ask_rider(ride, track)
 summary = summarize(track, ride.device_totals)
 long_stops = stops(track)
+climbs = find_climbs(track)
 
-summary_tab, graph_tab, zone_tab = st.tabs(["요약", "그래프", "존"])
+summary_tab, graph_tab, zone_tab, analysis_tab = st.tabs(["요약", "그래프", "존", "분석"])
 with summary_tab:
     show_tiles(summary, intensity(track, ftp, weight))
     show_route(track, long_stops)
@@ -262,3 +439,8 @@ with graph_tab:
     show_graphs(track, summary, long_stops)
 with zone_tab:
     show_zones(track, ftp, max_heart_rate)
+with analysis_tab:
+    show_pacing(track)
+    show_climbs(track, climbs, weight)
+    show_gears(track, climbs)
+    show_course(track, climbs, long_stops)

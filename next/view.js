@@ -34,6 +34,18 @@ export function table([head, ...rows]) {
     h("tbody", {}, ...rows.map((row) => h("tr", {}, ...row.map((cell) => h("td", {}, String(cell))))))));
 }
 
+/** 파일에서 채운 값과 사용자가 고친 값. 파일이 채우는 값이 앞 파일과 같으면 고친 값을 지킨다. */
+export function remembered() {
+  let filled = {};
+  const values = {
+    fill(next) {
+      for (const [key, value] of Object.entries(next)) if (filled[key] !== value) values[key] = value;
+      filled = next;
+    },
+  };
+  return values;
+}
+
 let fieldId = 0;
 function labeled(name, help, ...inputs) {
   const id = `field-${++fieldId}`;
@@ -64,8 +76,11 @@ export function textField(name, { value = "", placeholder, help }, change) {
 
 /** 목록에서 고르거나 직접 적는 입력란. */
 export function choiceField(name, { options, value, placeholder, help }, change) {
-  const select = h("select", {}, ...options.map((option) => h("option", { selected: option === value }, option)), h("option", { value: "" }, "직접 입력"));
-  const typed = h("input", { type: "text", placeholder, hidden: true, autocomplete: "off", "aria-label": `${name} 직접 입력` });
+  const custom = !options.includes(value);
+  const select = h("select", {},
+    ...options.map((option) => h("option", { selected: option === value }, option)),
+    h("option", { value: "", selected: custom }, "직접 입력"));
+  const typed = h("input", { type: "text", value: custom ? value : "", placeholder, hidden: !custom, autocomplete: "off", "aria-label": `${name} 직접 입력` });
   select.addEventListener("change", () => {
     typed.hidden = select.value !== "";
     if (!typed.hidden) typed.focus();

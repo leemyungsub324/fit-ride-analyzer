@@ -10,10 +10,14 @@ import {
 import { stops as findStops, summarize, valueRange } from "./calc/summary.js";
 import { metricChart, paceChart, shareBars } from "./charts.js";
 import {
-  assessment, climbNote, graphs, h, note, notice, numberField, route, say, table, tabs, textField, tiles, title,
+  assessment, climbNote, graphs, h, note, notice, numberField, remembered, route, say, table, tabs, textField, tiles, title,
 } from "./view.js";
 
 const BEST_NAMES = { 400: "400m", 1000: "1km", 5000: "5km", 10000: "10km", 21097.5: "하프", 42195: "풀코스" };
+
+// 고친 입력값. 다른 파일을 열어도 다시 적지 않도록 페이지가 열려 있는 동안 기억한다
+const runner = remembered();
+let typedPace = "";
 
 export function showRun(ride, track) {
   const run = runningTrack(track);
@@ -27,29 +31,30 @@ export function showRun(ride, track) {
 
   const saved = ride.settings.max_heart_rate;
   const highest = valueRange(run, "heart_rate").max;
-  let threshold = null, maxHeartRate = saved ?? highest;
+  runner.fill({ maxHeartRate: saved ?? highest });
   const totals = h("div"), zonePanel = h("div"), warning = h("div");
   const render = () => {
+    const threshold = parsePace(typedPace);
+    const problem = typedPace.trim() && !threshold ? "역치 페이스는 5:00처럼 2:00에서 15:00 사이로 적어주세요."
+      : threshold && thresholdTooSlow(run, threshold)
+        ? "입력한 역치 페이스보다 빠르게 1시간 넘게 달렸습니다. 역치 페이스를 더 빠르게 고쳐주세요." : null;
+    warning.replaceChildren(...(problem ? [notice(problem, "warning")] : []));
     totals.replaceChildren(...showTiles(summary, form, runIntensity(run, threshold)));
-    zonePanel.replaceChildren(...showZones(run, threshold, maxHeartRate));
+    zonePanel.replaceChildren(...showZones(run, threshold, runner.maxHeartRate));
   };
   render();
 
   return h("div", {},
     h("div", { class: "fields" },
       textField("역치 페이스 (분:초/km)", {
-        placeholder: "예: 5:00",
+        value: typedPace, placeholder: "예: 5:00",
         help: "1시간 동안 전력으로 달릴 수 있는 페이스입니다. 10km 최고 기록이 1시간 안팎이면 그 페이스를 적으면 됩니다.",
       }, (typed) => {
-        threshold = parsePace(typed);
-        const problem = typed.trim() && !threshold ? "역치 페이스는 5:00처럼 2:00에서 15:00 사이로 적어주세요."
-          : threshold && thresholdTooSlow(run, threshold)
-            ? "입력한 역치 페이스보다 빠르게 1시간 넘게 달렸습니다. 역치 페이스를 더 빠르게 고쳐주세요." : null;
-        warning.replaceChildren(...(problem ? [notice(problem, "warning")] : []));
+        typedPace = typed;
         render();
       }),
-      numberField("최대 심박 (bpm)", { value: maxHeartRate, min: 1 }, (value) => {
-        maxHeartRate = value;
+      numberField("최대 심박 (bpm)", { value: runner.maxHeartRate, min: 1 }, (value) => {
+        runner.maxHeartRate = value;
         render();
       })),
     highest && !saved ? note("최대 심박은 이 러닝의 최고값으로 채웠습니다. 실제와 다르면 바꿔주세요.") : null,
@@ -86,7 +91,7 @@ const showTiles = (summary, form, power) => [
 
 function showLaps(run) {
   const rows = runLaps(run).map((lap) => [
-    text(lap.end, lap.end % 1000 ? 2 : 0, 0.001), clock(lap.moving_time), pace(lap.avg_speed), pace(lap.flat_speed),
+    text(lap.end / 1000, lap.end % 1000 ? 2 : 0), clock(lap.moving_time), pace(lap.avg_speed), pace(lap.flat_speed),
     text(lap.avg_heart_rate), text(lap.avg_cadence), `${text(lap.ascent)} / ${text(lap.descent)}`,
   ]);
   if (!rows.length) return [];
@@ -168,7 +173,7 @@ function showClimbs(run, climbs, hills) {
       ...climbs.map((c, i) => {
         const share = hills?.climbs[i] ?? null;
         return [
-          i + 1, `${text(c.start, 1, 0.001)} – ${text(c.end, 1, 0.001)}`, text(c.height), text(c.grade, 1), clock(c.moving_time),
+          i + 1, `${text(c.start / 1000, 1)} – ${text(c.end / 1000, 1)}`, text(c.height), text(c.grade, 1), clock(c.moving_time),
           pace(c.avg_speed), pace(average(run, run.flat_speed, range(c.first, c.last))),
           share === null ? "–" : `${signed((share - 1) * 100)}%`, text(c.avg_heart_rate), text(c.avg_cadence),
         ];

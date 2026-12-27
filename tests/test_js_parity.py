@@ -230,6 +230,7 @@ SAMPLES = {
     ]),
     "grinding": lambda: build_fit(grinding()),
     "odd_format": odd_format,
+    "flipped_byte": lambda: (data := bytearray(build_fit(ride_rows(500)))).__setitem__(5000, data[5000] ^ 0x55) or bytes(data),
     "two_files": lambda: build_fit(ride_rows(700)) + build_fit(run_rows(5), sport=1),
     "no_records": lambda: build_fit([]),
     "empty": lambda: b"",

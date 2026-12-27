@@ -1,23 +1,37 @@
 :root {
   color-scheme: light dark;
-  --ink: light-dark(#1f2330, #eceef4);
-  --quiet: light-dark(#5f6472, #a3a8b8);
-  --paper: light-dark(#ffffff, #12151c);
-  --panel: light-dark(#f5f6f9, #1c202a);
-  --line: light-dark(#dcdfe7, #333947);
-  --accent: light-dark(#1f66cc, #6aa8ff);
+  --ink: #1f2330;
+  --quiet: #5f6472;
+  --paper: #ffffff;
+  --panel: #f5f6f9;
+  --line: #dcdfe7;
+  --accent: #1f66cc;
   /* 그래프 색 */
   --blue: #257de0;
   --orange: #f47230;
   --green: #00a888;
   --red: #ec4647;
   --pink: #d9508a;
-  --purple: light-dark(#6a4ce2, #9b85f5);
+  --purple: #6a4ce2;
   --gray: #8a8a8a;
   /* 지도 색: 배경과 가장 비슷한 쪽이 낮은 값 */
-  --low: light-dark(#b5d5fb, #1d4a80);
-  --middle: light-dark(#257de0, #338ced);
-  --high: light-dark(#0a2f66, #d6e9ff);
+  --low: #b5d5fb;
+  --middle: #257de0;
+  --high: #0a2f66;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: #eceef4;
+    --quiet: #a3a8b8;
+    --paper: #12151c;
+    --panel: #1c202a;
+    --line: #333947;
+    --accent: #6aa8ff;
+    --purple: #9b85f5;
+    --low: #1d4a80;
+    --middle: #338ced;
+    --high: #d6e9ff;
+  }
 }
 * { box-sizing: border-box; }
 body {

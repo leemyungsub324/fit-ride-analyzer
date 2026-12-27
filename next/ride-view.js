@@ -10,8 +10,12 @@ import { balance, style } from "./calc/pedaling.js";
 import { laps, stops as findStops, summarize, valueRange } from "./calc/summary.js";
 import { balanceChart, bestCurve, metricChart, shareBars, smoothnessChart } from "./charts.js";
 import {
-  assessment, choiceField, climbNote, graphs, h, note, notice, numberField, route, say, table, tabs, textField, tiles, title,
+  assessment, choiceField, climbNote, graphs, h, note, notice, numberField, remembered, route, say, table, tabs, textField, tiles, title,
 } from "./view.js";
+
+// 고친 입력값. 다른 파일을 열어도 다시 적지 않도록 페이지가 열려 있는 동안 기억한다
+const bike = { rings: "50-34", cogs: "11-30 (11단)", newCog: 34, tire: "700×28c", crank: 170 };
+const rider = remembered();
 
 export function showRide(ride, track) {
   const summary = summarize(track, ride.totals);
@@ -22,10 +26,7 @@ export function showRide(ride, track) {
 
   const saved = ride.settings;
   const highest = valueRange(track, "heart_rate").max;
-  const rider = {
-    ftp: saved.ftp ?? null, weight: saved.weight ?? null, maxHeartRate: saved.max_heart_rate ?? highest,
-  };
-  const bike = { rings: "50-34", cogs: "11-30 (11단)", newCog: 34, tire: "700×28c", crank: 170 };
+  rider.fill({ ftp: saved.ftp ?? null, weight: saved.weight ?? null, maxHeartRate: saved.max_heart_rate ?? highest });
 
   const totals = h("div"), best = h("div"), zonePanel = h("div"), analysis = h("div");
   const renderAnalysis = () => analysis.replaceChildren(...showAnalysis(track, { rider, bike, climbs, stops, parts, drift }));
@@ -111,7 +112,7 @@ function showRanges(track) {
 
 function showLaps(track) {
   const rows = laps(track).map((lap) => [
-    `${text(lap.start, 0, 0.001)} – ${text(lap.end, lap.end % 1000 ? 1 : 0, 0.001)}`,
+    `${text(lap.start, 0, 0.001)} – ${text(lap.end / 1000, lap.end % 1000 ? 1 : 0)}`,
     clock(lap.moving_time), clock(lap.elapsed_time), text(lap.avg_speed, 1, 3.6), text(lap.max_speed, 1, 3.6),
     text(lap.avg_power), text(lap.avg_heart_rate), text(lap.avg_cadence), `${text(lap.ascent)} / ${text(lap.descent)}`,
   ]);
@@ -220,7 +221,7 @@ function showClimbs(track, climbs, weight) {
     table([
       ["", "구간 (km)", "높이 (m)", "평균 경사 (%)", "최대 경사 (%)", "시간", "속도 (km/h)", "파워 (W)", "W/kg", "심박", "케이던스", "VAM (m/h)"],
       ...climbs.map((c, i) => [
-        i + 1, `${text(c.start, 1, 0.001)} – ${text(c.end, 1, 0.001)}`, text(c.height), text(c.grade, 1), text(c.max_grade, 1),
+        i + 1, `${text(c.start / 1000, 1)} – ${text(c.end / 1000, 1)}`, text(c.height), text(c.grade, 1), text(c.max_grade, 1),
         clock(c.moving_time), text(c.avg_speed, 1, 3.6), text(c.avg_power), text(c.avg_power && weight ? c.avg_power / weight : null, 2),
         text(c.avg_heart_rate), text(c.avg_cadence), text(c.vam),
       ]),
@@ -342,7 +343,7 @@ function showHalves(parts, drift) {
     const a = before[key], b = after[key];
     return [name, text(a, digits, scale), text(b, digits, scale), a && b !== null ? `${signed((b / a - 1) * 100)}%` : "–"];
   });
-  const split = before.distance === null ? "" : ` 나뉜 지점은 ${text(before.end, 1, 0.001)}km입니다.`;
+  const split = before.distance === null ? "" : ` 나뉜 지점은 ${text(before.end / 1000, 1)}km입니다.`;
   return [
     heading, table([["", "전반", "후반", "변화"], ...rows]), note(`정차를 뺀 이동 시간을 반으로 나눴습니다.${split}`),
     ...(drift === null ? [notice("파워와 심박 기록이 모두 있어야 디커플링을 계산합니다.")] : [
@@ -367,9 +368,9 @@ function showCourse(track, climbs, stops) {
       ["구간", "위치 (km)", "시간", "높이 (m)", "속도 (km/h)", "파워 (W)", "심박", "케이던스"],
       ...parts.map((part) => {
         const stopped = part.kind === "정차";
-        const start = text(part.start, 1, 0.001);
+        const start = text(part.start / 1000, 1);
         return [
-          part.kind === "오르막" ? `오르막 ${++number}` : part.kind, stopped ? start : `${start} – ${text(part.end, 1, 0.001)}`,
+          part.kind === "오르막" ? `오르막 ${++number}` : part.kind, stopped ? start : `${start} – ${text(part.end / 1000, 1)}`,
           clock(stopped ? part.elapsed_time : part.moving_time), part.height === undefined ? "–" : signed(part.height),
           text(part.avg_speed, 1, 3.6), text(part.avg_power), text(part.avg_heart_rate), text(part.avg_cadence),
         ];

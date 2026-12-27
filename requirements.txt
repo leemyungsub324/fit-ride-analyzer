@@ -1,0 +1,3 @@
+# stlite 1.16.0에 포함된 Streamlit과 같은 버전. index.html과 함께 올린다.
+streamlit==1.69.0
+fitdecode==0.11.0

@@ -1,0 +1,92 @@
+"""테스트용 합성 FIT 파일을 만든다. 실제 라이딩 파일은 GPS 때문에 쓰지 않는다.
+
+직접 올려볼 샘플이 필요하면: python -m tests.fit_builder <폴더>
+"""
+
+import math
+import struct
+import sys
+from pathlib import Path
+
+START = 1_100_000_000  # FIT 시각 (1989-12-31 UTC 기준 초)
+
+# 이름: (필드 번호, FIT 타입, struct 형식, 결측값, 저장값으로 바꾸는 함수)
+FIELDS = {
+    "timestamp": (253, 0x86, "I", 0xFFFFFFFF, int),
+    "power": (7, 0x84, "H", 0xFFFF, int),
+    "heart_rate": (3, 0x02, "B", 0xFF, int),
+    "cadence": (4, 0x02, "B", 0xFF, int),
+    "distance": (5, 0x86, "I", 0xFFFFFFFF, lambda v: round(v * 100)),
+    "speed": (6, 0x84, "H", 0xFFFF, lambda v: round(v * 1000)),
+    "altitude": (2, 0x84, "H", 0xFFFF, lambda v: round((v + 500) * 5)),
+}
+
+
+def _crc(data: bytes) -> int:
+    crc = 0
+    for byte in data:
+        crc ^= byte
+        for _ in range(8):
+            crc = (crc >> 1) ^ (0xA001 if crc & 1 else 0)
+    return crc
+
+
+def _definition(local: int, message: int, fields: list[tuple[int, int, int]]) -> bytes:
+    head = struct.pack("<BBBHB", 0x40 | local, 0, 0, message, len(fields))
+    return head + b"".join(struct.pack("BBB", *field) for field in fields)
+
+
+def build_fit(rows: list[dict]) -> bytes:
+    """rows의 키가 곧 record 필드가 된다. 값이 None이면 결측값으로 저장한다."""
+    body = _definition(0, 0, [(0, 1, 0x00)]) + struct.pack("<BB", 0, 4)  # file_id: activity
+    if rows:
+        specs = [FIELDS[name] for name in rows[0]]
+        body += _definition(1, 20, [(s[0], struct.calcsize(s[2]), s[1]) for s in specs])
+        layout = "<B" + "".join(s[2] for s in specs)
+        for row in rows:
+            values = [s[3] if v is None else s[4](v) for s, v in zip(specs, row.values())]
+            body += struct.pack(layout, 1, *values)
+    header = struct.pack("<BBHI4s", 14, 0x20, 2195, len(body), b".FIT")
+    header += struct.pack("<H", _crc(header))
+    return header + body + struct.pack("<H", _crc(header + body))
+
+
+def ride_rows(seconds: int, sensors=("power", "heart_rate", "cadence"), pause=None) -> list[dict]:
+    """1초 간격 라이딩. pause=(시작 초, 길이)이면 그 구간은 기록하지 않는다."""
+    values = {
+        "power": lambda t: 0 if t % 120 < 10 else 180 + 60 * math.sin(t / 90),
+        "heart_rate": lambda t: 140 + 20 * math.sin(t / 200),
+        "cadence": lambda t: 0 if t % 120 < 10 else 85 + 5 * math.sin(t / 30),
+    }
+    rows = []
+    for t in range(seconds):
+        if pause and pause[0] <= t < pause[0] + pause[1]:
+            continue
+        row = {
+            "timestamp": START + t,
+            "distance": t * 8.0,
+            "speed": 8.0,
+            "altitude": 50 + 30 * math.sin(t / 600),
+        }
+        row.update({name: values[name](t) for name in sensors})
+        rows.append(row)
+    return rows
+
+
+def main(folder: str) -> None:
+    out = Path(folder)
+    out.mkdir(parents=True, exist_ok=True)
+    full = build_fit(ride_rows(3 * 3600, pause=(3600, 900)))
+    samples = {
+        "full.fit": full,
+        "no_power.fit": build_fit(ride_rows(3600, sensors=("heart_rate", "cadence"))),
+        "no_sensors.fit": build_fit(ride_rows(3600, sensors=())),
+        "truncated.fit": full[: len(full) // 2],
+        "broken.fit": b"not a fit file",
+    }
+    for name, data in samples.items():
+        (out / name).write_bytes(data)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

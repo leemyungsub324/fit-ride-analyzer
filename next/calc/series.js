@@ -54,3 +54,8 @@ export function routePoints(track) {
   }
   return result.filter((point) => !Number.isNaN(point.latitude) && !Number.isNaN(point.longitude));
 }
+
+/** 메르카토르 도법으로 편 [x, y]. 북쪽이 작은 y다. 단위는 없고 가로세로 비율만 맞다. */
+export const mercator = ({ latitude, longitude }) => [
+  (longitude * Math.PI) / 180, -Math.log(Math.tan(Math.PI / 4 + (latitude * Math.PI) / 360)),
+];

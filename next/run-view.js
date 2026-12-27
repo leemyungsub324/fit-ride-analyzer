@@ -9,6 +9,7 @@ import {
 } from "./calc/running.js";
 import { stops as findStops, summarize, valueRange } from "./calc/summary.js";
 import { metricChart, paceChart, shareBars } from "./charts.js";
+import { storyMaker } from "./share.js";
 import {
   assessment, climbNote, graphs, h, note, notice, numberField, remembered, route, say, table, tabs, textField, tiles, title,
 } from "./view.js";
@@ -60,7 +61,7 @@ export function showRun(ride, track) {
     highest && !saved ? note("최대 심박은 이 러닝의 최고값으로 채웠습니다. 실제와 다르면 바꿔주세요.") : null,
     warning,
     tabs({
-      요약: h("div", {}, totals, ...route(run, stops, ["페이스", "심박", "고도", "파워"]), ...showLaps(run), ...showBest(run)),
+      요약: h("div", {}, totals, storyMaker(run, summary, true), ...route(run, stops, ["페이스", "심박", "고도", "파워"]), ...showLaps(run), ...showBest(run)),
       그래프: h("div", {}, ...showGraphs(run, summary, stops)),
       존: zonePanel,
       분석: h("div", {},

@@ -24,6 +24,7 @@
 
 - 외부 라이브러리와 빌드 과정이 없습니다. 파일을 그대로 배포합니다.
 - `next/calc/`는 계산, `charts.js`는 SVG 그래프, `ride-view.js`와 `run-view.js`는 화면입니다.
+- `share.js`는 인스타그램 스토리용 이미지(1080×1920)를 브라우저 안에서 그립니다. 기본값은 출발점과 도착점 500m 안의 경로를 지웁니다.
 - `tests/test_js_parity.py`가 합성 파일을 두 버전으로 계산해 값이 같은지 비교합니다. 전환하기 전에는 계산을 고칠 때 `ride/`와 `next/calc/`를 함께 고칩니다.
 - 테스트에 쓰는 Node는 `requirements-dev.txt`로 `.venv` 안에만 설치됩니다.
 

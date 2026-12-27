@@ -9,6 +9,7 @@ import { climbPacing, decoupling, ftpTooLow, halves } from "./calc/pacing.js";
 import { balance, style } from "./calc/pedaling.js";
 import { laps, stops as findStops, summarize, valueRange } from "./calc/summary.js";
 import { balanceChart, bestCurve, metricChart, shareBars, smoothnessChart } from "./charts.js";
+import { storyMaker } from "./share.js";
 import {
   assessment, choiceField, climbNote, graphs, h, note, notice, numberField, remembered, route, say, table, tabs, textField, tiles, title,
 } from "./view.js";
@@ -52,7 +53,7 @@ export function showRide(ride, track) {
       numberField("최대 심박 (bpm)", { value: rider.maxHeartRate, min: 1 }, set(rider, "maxHeartRate", render))),
     notes.length ? note(notes.join(" ")) : null,
     tabs({
-      요약: h("div", {}, totals, ...route(track, stops, ["속도", "파워", "심박", "고도"]), ...showRanges(track), ...showLaps(track), best),
+      요약: h("div", {}, totals, storyMaker(track, summary, false), ...route(track, stops, ["속도", "파워", "심박", "고도"]), ...showRanges(track), ...showLaps(track), best),
       그래프: h("div", {}, ...showGraphs(track, summary, stops)),
       존: zonePanel,
       분석: h("div", {},

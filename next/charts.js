@@ -1,7 +1,7 @@
 // SVG 그래프. 계산은 calc/에서 끝난 값을 받는다.
 import { clock, duration, pace, text } from "./calc/format.js";
 import { centeredMean, clamp, extent, quantile } from "./calc/num.js";
-import { chartSeries } from "./calc/series.js";
+import { chartSeries, mercator } from "./calc/series.js";
 import { h } from "./view.js";
 
 const SLOWEST_PACE = 15; // 분/km. 이보다 느리면 멈췄거나 걷는 것으로 보고 페이스 그래프에서 뺀다
@@ -347,11 +347,7 @@ export function routeMap(points, stops, metric, names) {
   if (metric === "페이스") [low, high] = [high, low]; // 빠를수록 진하게
   const legend = h("div", { class: "legend" }, `${metric} (${unit})`, h("span", {}, label(low)), h("div", { class: "ramp" }), h("span", {}, label(high)));
 
-  // 메르카토르 도법. 단위는 상관없고 가로세로 비율만 맞으면 된다
-  const flat = ({ latitude, longitude }) => [
-    (longitude * Math.PI) / 180, -Math.log(Math.tan(Math.PI / 4 + (latitude * Math.PI) / 360)),
-  ];
-  const places = points.map(flat);
+  const places = points.map(mercator);
   const [west, east] = extent(places.map(([x]) => x)), [north, south] = extent(places.map(([, y]) => y));
   const height = Math.min(460, window.innerWidth); // 휴대폰에서는 위아래가 남지 않게
   const map = chart(height, "경로 지도", (svg, width, box) => {
@@ -382,7 +378,7 @@ export function routeMap(points, stops, metric, names) {
       svg.append(line);
     });
     const rests = stops.filter((stop) => stop.latitude !== null && stop.longitude !== null)
-      .map((stop) => ({ stop, spot: fit(flat(stop)) }));
+      .map((stop) => ({ stop, spot: fit(mercator(stop)) }));
     for (const { spot } of rests) {
       svg.append(s("circle", { cx: spot[0], cy: spot[1], r: 7, fill: "none", stroke: "var(--red)", "stroke-width": 2.5 }));
     }
